@@ -1061,6 +1061,24 @@ Column {
                     iconName: "attach_file"
                 }
 
+                PillButton {
+                    size: 36
+                    kind: "tonal"
+                    text: "Browse…"
+                    leadingIcon: "folder_open"
+                    onClicked: {
+                        Proc.runCommand("ariaDownloadManager.torrentPicker",
+                                        ["zenity", "--file-selection",
+                                         "--title=Open a .torrent or .metalink file",
+                                         "--file-filter=Torrent and metalink files | *.torrent *.meta4 *.metalink",
+                                         "--file-filter=All files | *"],
+                                        (stdout, exitCode) => {
+                                            if (exitCode === 0 && stdout.trim())
+                                                torrentField.text = stdout.trim()
+                                        }, 0)
+                    }
+                }
+
                 SwitchLine {
                     label: "Download only, never seed"
                     checked: panel.downloadOnly

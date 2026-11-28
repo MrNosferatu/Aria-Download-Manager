@@ -59,6 +59,11 @@
 
 <form id="add" class="addrow">
   <input id="url" placeholder="Paste a link or magnet" autocomplete="off" aria-label="Link to download">
+  <!-- Hidden file input for .torrent files -->
+  <input id="torrent-file" type="file" accept=".torrent" aria-hidden="true" tabindex="-1" style="display:none">
+  <button type="button" id="torrent-btn" class="btn btn-icon" title="Open a .torrent file" aria-label="Open a .torrent file">
+    <svg class="ico" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8l-6-6zM9 17v-4l-2 2-1.41-1.41L9 10.17l3.41 3.42L11 15l-2-2v4H9zm7-9h-5V3l5 5z"/></svg>
+  </button>
   <button type="submit" class="btn btn-primary">Add</button>
 </form>
 <span id="add-hint" class="hint add-hint" hidden></span>

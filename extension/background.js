@@ -507,6 +507,56 @@ async function managerGetsPage(item, name) {
   }
 }
 
+/* ------------------------------------------- magnet: link interception */
+/* Clicking a magnet link navigates away from the page instead of firing a
+   download — the browser has a protocol handler for magnet: and calls it
+   before preventDefault() in the content script can land. The content script
+   still catches clicks on pages where the handler is not registered or the
+   click fires first, but webNavigation catches every case the content script
+   misses: the tab URL changes to magnet:…, we grab it and redirect the tab
+   to its previous page (or blank). */
+
+if (api.webNavigation && api.webNavigation.onBeforeNavigate) {
+  // Track the last non-magnet URL per tab so we can restore it after capture.
+  const tabPrevUrl = new Map();
+  api.webNavigation.onBeforeNavigate.addListener(async (details) => {
+    // Only top-level navigations in real tabs (frameId 0, tabId >= 0).
+    if (details.frameId !== 0 || details.tabId < 0) return;
+    if (!isMagnet(details.url)) {
+      // Remember the last normal URL so we can go back after capturing a magnet.
+      tabPrevUrl.set(details.tabId, details.url);
+      return;
+    }
+
+    const settings = await loadSettings();
+    if (!settings.enabled || !settings.captureMagnets) return;
+
+    // Redirect the tab back before the browser can pass it to an external app.
+    // Go back in history if we can; otherwise land on the new-tab page.
+    const prev = tabPrevUrl.get(details.tabId);
+    try {
+      if (prev && /^https?:/i.test(prev)) {
+        await api.tabs.update(details.tabId, { url: prev });
+      } else {
+        await api.tabs.goBack(details.tabId).catch(() =>
+          api.tabs.update(details.tabId, { url: 'about:blank' }),
+        );
+      }
+    } catch { /* tab may already be gone */ }
+
+    if (!(await managerReachable())) {
+      if (settings.notifyErrors !== false) {
+        notify('The manager is not running — magnet link was not added.', true);
+      }
+      return;
+    }
+
+    sendOne({ url: details.url, referer: prev || '', source: 'browser' }, details.tabId);
+  });
+
+  api.tabs.onRemoved.addListener((tabId) => tabPrevUrl.delete(tabId));
+}
+
 /* ------------------------------------------------------------ context menus */
 //: The browser files these under a submenu named after the extension, so the
 //: titles do not repeat "with Aria". Only entries that fit the click show.
@@ -840,6 +890,27 @@ api.runtime.onMessage.addListener((message, sender, sendResponse) => {
       case 'videoDownload':
         sendResponse(await downloadVideo(message, sender, tabId));
         break;
+      case 'sendTorrentFile': {
+        // A .torrent file read by the popup (FileReader as base64): send it to
+        // /api/downloads/file so the manager adds it without an HTTP round-trip.
+        try {
+          const settings = await loadSettings();
+          const reply = await ManagerLink.call('POST', '/api/downloads/file', {
+            data: message.data,
+            kind: 'torrent',
+            filename: message.filename || '',
+            paused: !!settings.paused,
+            dir: settings.dir || null,
+          });
+          if (reply.status < 200 || reply.status >= 300) throw new Error(ManagerLink.errorText(reply));
+          await remember(message.filename || 'torrent');
+          await refreshBadge();
+          sendResponse({ ok: true });
+        } catch (err) {
+          sendResponse({ ok: false, error: err.message });
+        }
+        break;
+      }
       default:
         sendResponse({ ok: false, error: `unknown message ${message.type}` });
     }

@@ -381,6 +381,57 @@ async function init() {
     }
   });
 
+  /* ---- .torrent file picker and drag-drop ---- */
+  async function sendTorrentFile(file) {
+    if (!file || !file.name.toLowerCase().endsWith('.torrent')) {
+      flashHint('That does not look like a .torrent file', true);
+      return;
+    }
+    flashHint(`Reading ${file.name}…`);
+    try {
+      const data = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => {
+          // FileReader gives a data: URL; strip the prefix to get bare base64.
+          const b64 = reader.result.split(',')[1];
+          resolve(b64);
+        };
+        reader.onerror = () => reject(reader.error);
+        reader.readAsDataURL(file);
+      });
+      const reply = await api.runtime.sendMessage({
+        type: 'sendTorrentFile',
+        data,
+        filename: file.name,
+      });
+      if (reply && reply.ok) {
+        flashHint(`Added ${file.name}`);
+        refresh();
+      } else {
+        flashHint(reply && reply.error ? reply.error : 'Could not add the torrent', true);
+      }
+    } catch (err) {
+      flashHint(`Could not read the file: ${err.message}`, true);
+    }
+  }
+
+  // Torrent file button → open file picker.
+  $('torrent-btn').addEventListener('click', () => $('torrent-file').click());
+  $('torrent-file').addEventListener('change', (event) => {
+    const file = event.target.files && event.target.files[0];
+    if (file) sendTorrentFile(file);
+    // Reset so the same file can be chosen again.
+    event.target.value = '';
+  });
+
+  // Drag a .torrent file onto the popup.
+  document.addEventListener('dragover', (event) => { event.preventDefault(); });
+  document.addEventListener('drop', (event) => {
+    event.preventDefault();
+    const file = event.dataTransfer && event.dataTransfer.files && event.dataTransfer.files[0];
+    if (file) sendTorrentFile(file);
+  });
+
   $('b-pause').addEventListener('click', () => act('POST', '/api/global/pause-all'));
   $('b-resume').addEventListener('click', () => act('POST', '/api/global/resume-all'));
   $('b-clear').addEventListener('click', () => act('POST', '/api/global/purge'));
