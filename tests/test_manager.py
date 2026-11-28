@@ -979,6 +979,117 @@ async def test_slot_preservation(tmp_dir: Path) -> None:
     fake.stop()
 
 
+async def test_session_pause(tmp_dir: Path) -> None:
+    """The session pause halts transfers but keeps every download's state;
+    pause all / resume all can be limited to torrents or direct links."""
+    print("\ne2e: session pause, and pause all by kind")
+    tmp_dir.mkdir(parents=True, exist_ok=True)
+    rpc_port = free_port()
+    httpd, fake = serve(rpc_port, secret="session-secret", seed=False)
+    fake.global_options["max-concurrent-downloads"] = "2"
+    running = fake.add("RUNNING.bin", 4 << 30)
+    torrent = fake.add("TORRENT", 4 << 30)
+    torrent.torrent = True
+    queued = fake.add("QUEUED.bin", 4 << 30, status="waiting")
+    mine = fake.add("MINE.bin", 4 << 30, status="paused")
+
+    config_path = tmp_dir / "session.yaml"
+    config_path.write_text(yaml.safe_dump({
+        "server": {"socket": str(tmp_dir / "manager.sock")},
+        "poll_interval": 0.3,
+        "aria2": {"managed": False,
+                  "rpc": {"host": "127.0.0.1", "port": rpc_port, "secret": "session-secret"}},
+        "history": {"enabled": False},
+        "rules_enabled": False, "rules": [],
+    }))
+    cfg = Config(config_path)
+    app = create_app(cfg)
+    server = ManagerRunner(app)
+    task = asyncio.create_task(server.serve())
+    status = lambda dl: fake.downloads[dl.gid].status  # noqa: E731
+
+    async with IPCSession(cfg.get("server.socket")) as http:
+        async def post(path, body=None):
+            async with http.post(path, json=body) as res:
+                return res.status, await res.json()
+
+        async def rows():
+            async with http.get("/api/state") as res:
+                state = await res.json()
+            return state, {d["gid"]: d for d in state["downloads"]}
+
+        await wait_for(lambda: server.started, 15)
+        code, body = await post("/api/session/pause")
+        check("pausing the session halts running and queued downloads",
+              code == 200 and body.get("held") == 3
+              and {status(running), status(queued), status(torrent)} == {"paused"}, str(body))
+
+        await asyncio.sleep(0.8)
+        state, shown = await rows()
+        check("held downloads keep the status they had, at no speed",
+              shown[running.gid]["status"] == "active" and shown[running.gid].get("sessionHeld")
+              and shown[running.gid]["speed"] == 0
+              and shown[queued.gid]["status"] == "waiting"
+              and shown[mine.gid]["status"] == "paused" and not shown[mine.gid].get("sessionHeld"),
+              str({g: (d["status"], d.get("sessionHeld")) for g, d in shown.items()}))
+        check("the snapshot says the session is paused",
+              state.get("session", {}).get("paused") is True, str(state.get("session")))
+
+        code, body = await post("/api/downloads", {"uris": ["https://example.test/later.bin"]})
+        later = body["gids"][0]
+        await asyncio.sleep(0.8)
+        _, shown = await rows()
+        check("a download added meanwhile waits for the session",
+              fake.downloads[later].status == "paused" and shown[later]["status"] == "waiting",
+              f"{fake.downloads[later].status} / {shown.get(later, {}).get('status')}")
+
+        await post(f"/api/download/{queued.gid}/pause")
+        await post(f"/api/download/{mine.gid}/resume")
+        await asyncio.sleep(0.8)
+        _, shown = await rows()
+        check("pausing a held download lets go of it; resuming one holds it",
+              shown[queued.gid]["status"] == "paused" and shown[mine.gid]["status"] == "waiting"
+              and status(mine) == "paused",
+              f"queued={shown[queued.gid]['status']} mine={shown[mine.gid]['status']}")
+
+        fake.downloads[running.gid].status = "active"  # something started it behind our back
+        await asyncio.sleep(0.8)
+        check("the poller halts anything that slips past the gate", status(running) == "paused")
+
+        saved = json.loads((Path(os.environ["XDG_DATA_HOME"]) / "aria-download-manager"
+                            / "session.json").read_text())
+        check("the paused session is saved", saved.get("paused") is True
+              and running.gid in saved.get("held", {}), str(saved))
+
+        code, body = await post("/api/session/resume")
+        await asyncio.sleep(0.8)
+        check("resuming the session carries on where it was",
+              code == 200 and all(status(d) != "paused" for d in (running, torrent, mine))
+              and fake.downloads[later].status != "paused"
+              and status(queued) == "paused", str({d.name: status(d) for d in fake.downloads.values()}))
+
+        code, _ = await post("/api/global/pause-all?kind=torrent")
+        check("pause all torrents leaves direct downloads running",
+              code == 200 and status(torrent) == "paused" and status(running) != "paused",
+              f"torrent={status(torrent)} running={status(running)}")
+        code, _ = await post("/api/global/resume-all?kind=torrent")
+        check("resume all torrents", code == 200 and status(torrent) != "paused")
+        code, _ = await post("/api/global/pause-all?kind=direct")
+        check("pause all direct links leaves torrents alone",
+              code == 200 and status(running) == "paused" and status(torrent) != "paused")
+        code, _ = await post("/api/global/resume-all?kind=direct")
+        check("resume all direct links, including one paused by hand",
+              code == 200 and status(running) != "paused" and status(queued) != "paused")
+        code, _ = await post("/api/global/pause-all?kind=bogus")
+        check("an unknown kind is refused", code == 400)
+
+    server.stop()
+    with contextlib.suppress(asyncio.TimeoutError):
+        await asyncio.wait_for(task, timeout=10)
+    httpd.shutdown()
+    fake.stop()
+
+
 async def test_history_clear_purges(tmp_dir: Path) -> None:
     """Clearing history must also drop aria2's finished results from the list."""
     print("\ne2e: clearing history empties the finished list too")
@@ -1717,6 +1828,7 @@ def main() -> int:
         asyncio.run(test_e2e(tmp_dir / "c3"))
         asyncio.run(test_managed(tmp_dir / "c4"))
         asyncio.run(test_slot_preservation(tmp_dir / "c8"))
+        asyncio.run(test_session_pause(tmp_dir / "c13"))
         asyncio.run(test_history_clear_purges(tmp_dir / "c9"))
         asyncio.run(test_torrent_controls(tmp_dir / "c10"))
         asyncio.run(test_orphan_handling(tmp_dir / "c6"))

@@ -668,6 +668,8 @@ class QBEngine:
     def __init__(self, cfg: Config, on_event: Callable[..., None]):
         self.cfg = cfg
         self.on_event = on_event
+        #: The session pause (session.Session), bound by the API.
+        self.session_pause = None
         self.client = QBClient(
             host=str(cfg.get("qbittorrent.host", "127.0.0.1")),
             port=int(cfg.get("qbittorrent.port", 8089)),
@@ -906,9 +908,12 @@ class QBEngine:
             if existing is not None:
                 existing.append(gid_for(h))
             return gid_for(h)
-        await self.client.add({"urls": uri, **self._add_fields(options, paused)})
+        gate = self._halted
+        await self.client.add({"urls": uri, **self._add_fields(options, paused or bool(gate))})
         if not h:
             raise QBError("added to qBittorrent, but the magnet has no info hash to track it by")
+        if gate and not paused:
+            gate.hold(gid_for(h))
         return gid_for(h)
 
     async def add_torrent(self, data: bytes, options: dict, paused: bool = False,
@@ -924,8 +929,11 @@ class QBEngine:
         paused = paused or truthy(options.get("pause-metadata", ""))
         if self.prepare_torrent:
             options = self.prepare_torrent(dict(options), data)
-        await self.client.add(self._add_fields(options, paused), torrent=data,
+        gate = self._halted
+        await self.client.add(self._add_fields(options, paused or bool(gate)), torrent=data,
                               filename=filename or f"{h}.torrent")
+        if gate and not paused:
+            gate.hold(gid_for(h))
         return gid_for(h)
 
     @staticmethod
@@ -1025,10 +1033,22 @@ class QBEngine:
             "pieceMap": bucketize(pieces),
         }
 
+    @property
+    def _halted(self):
+        """The session pause, while the session is paused (see session.py)."""
+        gate = self.session_pause
+        return gate if gate is not None and gate.paused else None
+
     async def pause(self, gid: str) -> None:
+        gate = self._halted
+        if gate and gate.release(gid):
+            return  # stopped underneath already; now it stays stopped
         await self.client.stop([hash_of(gid)])
 
     async def resume(self, gid: str) -> None:
+        if gate := self._halted:
+            gate.hold(gid)  # starts with the session
+            return
         await self.client.resume([hash_of(gid)])
 
     async def remove(self, gid: str, delete_files: bool) -> None:
@@ -1046,12 +1066,21 @@ class QBEngine:
         return len(done)
 
     async def pause_all(self) -> None:
+        if gate := self._halted:
+            for gid in [g for g in gate.held if is_gid(g)]:
+                gate.release(gid)
         if self.ready:
             await self.client.stop([])
 
     async def resume_all(self) -> None:
-        if self.ready:
-            await self.client.resume([])
+        if not self.ready:
+            return
+        if gate := self._halted:
+            for t in await self.client.torrents():
+                if status_of(str(t.get("state", ""))) == "paused":
+                    gate.hold(gid_for(str(t.get("hash", ""))))
+            return
+        await self.client.resume([])
 
     async def retry(self, gid: str) -> str:
         h = hash_of(gid)
@@ -1062,6 +1091,9 @@ class QBEngine:
         else:
             await self.client.simple("reannounce", [h])
             detail = "asking its trackers for peers again"
+        if gate := self._halted:
+            gate.hold(gid)
+            return detail + " once the session resumes"
         await self.client.resume([h])
         return detail
 

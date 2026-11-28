@@ -46,6 +46,8 @@ DankPopout {
         const svc = menu.service
         if (!svc)
             return ""
+        if (svc.sessionPaused)
+            return "Session paused"
         if (menu.busy)
             return svc.activeCount + " downloading"
         if (svc.pausedCount > 0 && svc.queuedCount > 0)
@@ -202,6 +204,13 @@ DankPopout {
                                    "icon": "open_in_new",
                                    "text": "Open in window",
                                    "action": () => menu.windowRequested()
+                               },
+                               //: Halts every transfer, keeping each download as it is.
+                               {
+                                   "icon": "pause_circle",
+                                   "text": "Pause session",
+                                   "toggle": svc.sessionPaused,
+                                   "action": () => svc.toggleSession()
                                },
                                {
                                    "icon": "auto_fix_high",

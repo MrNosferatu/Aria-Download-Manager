@@ -4,6 +4,7 @@ only over the IPC socket (see ipc.py). Nothing here listens on the network."""
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import base64
 import binascii
 import os
@@ -26,9 +27,10 @@ from .config import Config, stringify
 from .mediajobs import MediaJobs
 from .history import History
 from .ipc import IPCServer, socket_path_for
-from .rpc import DETAIL_KEYS, Aria2Error, Aria2RPC
+from .rpc import DETAIL_KEYS, STATUS_KEYS, Aria2Error, Aria2RPC
 from .rules import ACTIONS, SPEED_SOURCES, RuleEngine
-from .state import Poller, Store, aria2_only
+from .state import Poller, Store, aria2_only, normalize
+from .session import KINDS as SESSION_KINDS, Session, matches as kind_matches
 from .supervisor import Aria2Supervisor
 from .timeline import Timeline
 from . import priorities as priority
@@ -426,6 +428,12 @@ def create_app(cfg: Config) -> FastAPI:
                       lambda level, message, **kw: store.add_event(level, message, **kw))
     qb.prepare_torrent = lambda options, data: router.apply(options, torrent=data)
     poller.sources.append(qb.poll)
+    # The session pause: transfers halted, every download's state kept (session.py).
+    session = Session(DEFAULT_STATE_DIR / "session.json",
+                      lambda level, message, **kw: store.add_event(level, message, **kw))
+    session.bind(rpc, qb)
+    poller.session = session
+    poller.extras["session"] = session.public_state
     poller.extras["qbittorrent"] = qb.public_state
     poller.observers.append(aria2_view(router.observe))
     poller.observers.append(aria2_view(download_only.observe))
@@ -1217,19 +1225,79 @@ def create_app(cfg: Config) -> FastAPI:
         return {"ok": True, "detail": detail}
 
     # ---- global ----------------------------------------------------------
+    def _kind(kind: str) -> str:
+        kind = (kind or "all").lower()
+        if kind not in SESSION_KINDS:
+            raise HTTPException(400, f"kind must be one of {', '.join(SESSION_KINDS)}")
+        return kind
+
+    async def _aria2_unfinished() -> list[dict]:
+        """aria2's running, queued and paused downloads, read now (not the last poll)."""
+        active, waiting = (await rpc.multicall([
+            ("aria2.tellActive", [STATUS_KEYS]),
+            ("aria2.tellWaiting", [0, 1000, STATUS_KEYS]),
+        ]) + [None, None])[:2]
+        return [normalize(item) for item in (active or []) + (waiting or [])]
+
     @app.post("/api/global/pause-all")
-    async def pause_all(force: bool = False):
-        await rpc.pause_all(force=force)
-        await qb.pause_all()
+    async def pause_all(force: bool = False, kind: str = "all"):
+        """Pause every download, or only torrents / only direct links (`kind`)."""
+        kind = _kind(kind)
+        if kind == "all":
+            await rpc.pause_all(force=force)
+            await qb.pause_all()
+        else:
+            for row in await _aria2_unfinished():
+                if not kind_matches(row, kind):
+                    continue
+                if row["status"] in ("active", "waiting") or row["gid"] in session.held:
+                    with contextlib.suppress(Aria2Error):
+                        await rpc.pause(row["gid"], force=force)
+            if kind == "torrent":
+                await qb.pause_all()
+            store.add_event("info", f"Paused all {'torrents' if kind == 'torrent' else 'direct downloads'}")
         poller.poke()
-        return {"ok": True}
+        return {"ok": True, "kind": kind}
 
     @app.post("/api/global/resume-all")
-    async def resume_all():
-        await rpc.unpause_all()
-        await qb.resume_all()
+    async def resume_all(kind: str = "all"):
+        """Resume every download, or only torrents / only direct links (`kind`)."""
+        kind = _kind(kind)
+        if kind == "all":
+            await rpc.unpause_all()
+            await qb.resume_all()
+        else:
+            for row in await _aria2_unfinished():
+                if kind_matches(row, kind) and row["status"] == "paused":
+                    with contextlib.suppress(Aria2Error):
+                        await rpc.unpause(row["gid"])
+            if kind == "torrent":
+                await qb.resume_all()
+            store.add_event("info", f"Resumed all {'torrents' if kind == 'torrent' else 'direct downloads'}")
         poller.poke()
-        return {"ok": True}
+        return {"ok": True, "kind": kind}
+
+    @app.get("/api/session")
+    async def session_state():
+        return session.public_state()
+
+    @app.post("/api/session/pause")
+    async def pause_session():
+        """Halt every transfer; each download keeps the state it is in."""
+        rows = await _aria2_unfinished()
+        polled = await qb.poll()
+        if polled:
+            rows += polled[0]
+        held = await session.pause(rows)
+        poller.poke()
+        return {"ok": True, "held": held, **session.public_state()}
+
+    @app.post("/api/session/resume")
+    async def resume_session():
+        """Carry on from where the session was paused."""
+        started = await session.resume()
+        poller.poke()
+        return {"ok": True, "started": started, **session.public_state()}
 
     @app.post("/api/global/purge")
     async def purge_all(history_too: bool = Query(True, alias="history")):

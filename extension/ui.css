@@ -52,8 +52,9 @@
   & .btn { flex: none; }
 }
 
+.bulkkind { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .bulk3 {
-  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px;
+  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px;
   & button {
     height: 52px; border: 0; border-radius: var(--r-md); cursor: pointer;
     background: var(--surface-mid); color: var(--on-surface); font-size: var(--fs-sm);
@@ -62,6 +63,9 @@
   }
   & button:hover:not(:disabled) { background: var(--surface-high); }
   & button:disabled { color: var(--outline); cursor: default; }
+  & button.is-active { background: var(--secondary-container); color: var(--on-secondary-container); }
+  /* Four to a row: a label with its count stays on one line. */
+  & span { max-width: 100%; padding-inline: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: var(--fs-xs); }
   & .ico { width: 20px; height: 20px; }
 }
 

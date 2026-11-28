@@ -31,7 +31,7 @@ sys.path.insert(0, str(ROOT))
 # has to point somewhere disposable before that, not at the real one.
 os.environ["XDG_DATA_HOME"] = tempfile.mkdtemp(prefix="aria-download-manager-test-data-")
 
-from aria_download_manager import native_host  # noqa: E402
+from aria_download_manager import native_host, opener  # noqa: E402
 from aria_download_manager.api import create_app  # noqa: E402
 from aria_download_manager.config import Config  # noqa: E402
 from aria_download_manager.ipc import SocketInUse  # noqa: E402
@@ -303,6 +303,39 @@ async def test_ipc(tmp_dir: Path) -> None:
         short.stdin.close()
         short.wait(timeout=5)
 
+        print("\nipc: opening a .torrent / magnet from the desktop")
+        # An empty PATH: no notify-send popping up, no systemctl starting the
+        # real service.
+        no_tools = tmp_dir / "no-tools"
+        no_tools.mkdir(exist_ok=True)
+        opener_env = {**os.environ, "PATH": str(no_tools),
+                      native_host.SOCKET_ENV: str(sock_path)}
+
+        def run_opener(*args, env=opener_env):
+            return subprocess.run(
+                [sys.executable, str(ROOT / "aria_download_manager" / "opener.py"), *args],
+                env=env, capture_output=True, text=True, timeout=30)
+
+        torrent = tmp_dir / "opened thing.torrent"
+        torrent.write_bytes(b"d4:infod4:name5:thing12:piece lengthi16384e6:pieces0:6:lengthi1eee")
+        opened = await asyncio.to_thread(run_opener, torrent.as_uri())
+        check("a file:// .torrent is added", opened.returncode == 0
+              and "Added opened thing.torrent" in opened.stdout, opened.stdout + opened.stderr)
+        magnet = "magnet:?xt=urn:btih:" + "a" * 40
+        opened = await asyncio.to_thread(run_opener, magnet, str(torrent))
+        check("a magnet and a plain path in one go", opened.returncode == 0
+              and opened.stdout.count("Added") == 2, opened.stdout + opened.stderr)
+        junk = tmp_dir / "notes.txt"
+        junk.write_text("hello")
+        opened = await asyncio.to_thread(run_opener, str(junk), str(tmp_dir / "gone.torrent"))
+        check("a file that is not a torrent, and a missing one, fail clearly",
+              opened.returncode == 1 and "not a torrent" in opened.stderr
+              and "no such file" in opened.stderr, opened.stderr)
+        opened = await asyncio.to_thread(
+            run_opener, magnet, env={**opener_env, native_host.SOCKET_ENV: str(tmp_dir / "x.sock")})
+        check("no manager: the opener says it is not running",
+              opened.returncode == 1 and "not running" in opened.stderr, opened.stderr)
+
         dead = subprocess.Popen(
             [sys.executable, str(ROOT / "aria_download_manager" / "native_host.py")],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE,
@@ -354,6 +387,23 @@ def test_install(tmp_dir: Path) -> None:
           os.access(launcher, os.X_OK) and "/run/test.sock" in launcher.read_text())
     check("browsers with no profile are left alone",
           not (home / ".config/google-chrome").exists(), "\n".join(report))
+
+    print("\nipc: installing the .torrent / magnet handler")
+    old_data = os.environ.get("XDG_DATA_HOME")
+    os.environ["XDG_DATA_HOME"] = str(home / "share")
+    try:
+        opener.install("/run/test.sock", home / "state", python="/usr/bin/python3")
+    finally:
+        if old_data is not None:
+            os.environ["XDG_DATA_HOME"] = old_data
+    entry = (home / "share/applications/aria-download-manager.desktop").read_text()
+    check("desktop entry claims torrents, magnets and metalinks",
+          "MimeType=application/x-bittorrent;x-scheme-handler/magnet;" in entry, entry)
+    opener_launcher = home / "state" / "open"
+    check("desktop entry runs the opener launcher with the URLs",
+          f'Exec="{opener_launcher}" %U' in entry, entry)
+    check("opener launcher carries the socket path",
+          os.access(opener_launcher, os.X_OK) and "/run/test.sock" in opener_launcher.read_text())
 
 
 def main() -> int:

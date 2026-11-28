@@ -221,6 +221,8 @@ Rectangle {
             return "Pick files"
         if (fetchingDetails)
             return "Fetching details"
+        if (dl.sessionHeld)
+            return "Halted · " + Math.floor(dl.progress || 0) + "%"
         if (seeding)
             return "Seeding"
         switch (status) {
@@ -259,6 +261,9 @@ Rectangle {
             const known = service ? service.explainError(dl.errorMessage) : null
             return known ? Fmt.label(known.why) + ". " + known.todo : dl.errorMessage
         }
+        if (dl.sessionHeld)
+            return (dl.total ? Fmt.bytes(dl.completed) + " of " + Fmt.bytes(dl.total) : Fmt.bytes(dl.completed))
+                    + " · " + (status === "waiting" ? "Queued" : "Halted") + " · session paused"
         if (heldForChoice)
             return "Waiting for you — pick files, then start" + (dl.total ? " · " + Fmt.bytes(dl.total) : "")
         if (fetchingDetails)

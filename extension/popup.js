@@ -112,7 +112,12 @@ function render(state) {
   $('trouble').hidden = true;
 
   const totals = activeTotals(state);
-  if (active > 0) {
+  const session = state.session || {};
+  if (session.paused) {
+    $('headline').textContent = 'Session paused';
+    const n = session.held || 0;
+    $('subline').textContent = `${n} download${n === 1 ? '' : 's'} halted where ${n === 1 ? 'it is' : 'they are'}`;
+  } else if (active > 0) {
     $('headline').textContent = `${active} downloading`;
     const eta = humanEta(totals.eta);
     $('subline').textContent = `${humanSpeed(speed)}${eta ? ` · ${eta} left` : ''}`;
@@ -156,7 +161,7 @@ function rowFor(d) {
   const figure = document.createElement('span');
   figure.className = 'figure';
   const pct = `${Math.floor(d.progress || 0)}%`;
-  figure.textContent = {
+  figure.textContent = d.sessionHeld ? `Halted · ${pct}` : {
     active: d.isMetadata ? `${d.connections || 0} peers` : pct,
     paused: `Paused · ${pct}`,
     waiting: 'Waiting',
@@ -256,22 +261,58 @@ function renderList(state) {
   }
 }
 
+const SESSION_ICON = {
+  pause: 'M9 16h2V8H9v8zm3-14C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8zm1-4h2V8h-2v8z',
+  resume: 'M10 16.5l6-4.5-6-4.5v9zM12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8z',
+};
+
+//: Which downloads Pause all / Resume apply to: all, torrents or direct links.
+let bulkKind = 'all';
+try { bulkKind = localStorage.getItem('aria.bulkKind') || 'all'; } catch { /* no storage */ }
+
+//: The manager's own split (session.py): a torrent or magnet, or a direct link.
+function kindOf(dl) {
+  if ((dl.engine || 'aria2') !== 'aria2' || dl.isTorrent || dl.isMetadata) return 'torrent';
+  return /^magnet:/i.test(dl.firstUri || '') ? 'torrent' : 'direct';
+}
+
 function paintBulk(counts) {
   const usable = !!counts;
   const c = counts || {};
-  const waiting = (c.waiting || 0) + (c.paused || 0);
   const stopped = c.stopped || 0;
+  // Counts for the kind chosen, from the rows; the manager's totals for all.
+  const rows = ((lastState && lastState.downloads) || []).filter((d) => bulkKind === 'all' || kindOf(d) === bulkKind);
+  const count = (status) => (bulkKind === 'all' ? c[status] || 0 : rows.filter((d) => d.status === status).length);
+  const running = count('active');
+  const waiting = count('waiting') + count('paused');
   $('bulk').hidden = !lastState && $('trouble').dataset.kind !== 'aria2';
+  $('bulk-kind-row').hidden = $('bulk').hidden || !usable;
+  for (const btn of document.querySelectorAll('#bulk-kind [data-kind]')) {
+    btn.setAttribute('aria-pressed', String(btn.dataset.kind === bulkKind));
+  }
   const set = (id, label, n, enabled) => {
     const btn = $(id);
     btn.disabled = !enabled;
     btn.querySelector('span').textContent = n > 0 ? `${label} · ${n}` : label;
   };
-  set('b-pause', 'Pause all', c.active || 0, usable && (c.active || 0) > 0);
+  set('b-pause', 'Pause', running, usable && running > 0);
   // Resume is worth offering with nothing paused — aria2 may still be holding
   // downloads back — but pausing or clearing nothing is a no-op.
-  set('b-resume', 'Resume', waiting, usable);
+  // Its count lives in the tooltip: four buttons to a row leave no room.
+  set('b-resume', 'Resume', 0, usable);
+  $('b-resume').title = waiting > 0 ? `${waiting} paused or queued` : '';
   set('b-clear', 'Clear', stopped, usable && stopped > 0);
+  const session = (lastState && lastState.session) || {};
+  const sessionBtn = $('b-session');
+  sessionBtn.disabled = !usable;
+  sessionBtn.classList.toggle('is-active', !!session.paused);
+  // Narrow column: the label stays short; the tint and the icon say which way.
+  sessionBtn.querySelector('span').textContent = 'Session';
+  sessionBtn.querySelector('path').setAttribute('d', session.paused ? SESSION_ICON.resume : SESSION_ICON.pause);
+  sessionBtn.setAttribute('aria-label', session.paused ? 'Resume the session' : 'Pause the session');
+  sessionBtn.title = session.paused
+    ? 'Carry on from where the session was paused'
+    : 'Halt every transfer, keeping each download as it is';
 }
 
 /* ------------------------------------------------------------ add hint */
@@ -415,8 +456,14 @@ async function init() {
     }
   }
 
-  // Torrent file button → open file picker.
-  $('torrent-btn').addEventListener('click', () => $('torrent-file').click());
+  // Firefox closes its toolbar popup as soon as a file chooser opens, taking
+  // the change listener with it, so there the button opens the manager's Add
+  // dialog instead, which picks files in a tab.
+  const popupLosesFilePicker = typeof api.runtime.getBrowserInfo === 'function';
+  $('torrent-btn').addEventListener('click', () => {
+    if (popupLosesFilePicker) openManager('#add');
+    else $('torrent-file').click();
+  });
   $('torrent-file').addEventListener('change', (event) => {
     const file = event.target.files && event.target.files[0];
     if (file) sendTorrentFile(file);
@@ -424,16 +471,30 @@ async function init() {
     event.target.value = '';
   });
 
-  // Drag a .torrent file onto the popup.
-  document.addEventListener('dragover', (event) => { event.preventDefault(); });
+  // Drag a .torrent file onto the popup. Only file drops are taken over, so a
+  // link dragged into the box still lands there as text.
+  const carriesFiles = (event) => event.dataTransfer && [...event.dataTransfer.types].includes('Files');
+  document.addEventListener('dragover', (event) => { if (carriesFiles(event)) event.preventDefault(); });
   document.addEventListener('drop', (event) => {
+    if (!carriesFiles(event)) return;
     event.preventDefault();
-    const file = event.dataTransfer && event.dataTransfer.files && event.dataTransfer.files[0];
+    const file = event.dataTransfer.files[0];
     if (file) sendTorrentFile(file);
   });
 
-  $('b-pause').addEventListener('click', () => act('POST', '/api/global/pause-all'));
-  $('b-resume').addEventListener('click', () => act('POST', '/api/global/resume-all'));
+  $('b-pause').addEventListener('click', () => act('POST', `/api/global/pause-all?kind=${bulkKind}`));
+  $('b-resume').addEventListener('click', () => act('POST', `/api/global/resume-all?kind=${bulkKind}`));
+  $('b-session').addEventListener('click', () => {
+    const paused = !!(lastState && lastState.session && lastState.session.paused);
+    act('POST', paused ? '/api/session/resume' : '/api/session/pause');
+  });
+  for (const btn of document.querySelectorAll('#bulk-kind [data-kind]')) {
+    btn.addEventListener('click', () => {
+      bulkKind = btn.dataset.kind;
+      try { localStorage.setItem('aria.bulkKind', bulkKind); } catch { /* no storage */ }
+      paintBulk(lastState ? lastState.counts || {} : null);
+    });
+  }
   $('b-clear').addEventListener('click', () => act('POST', '/api/global/purge'));
   $('open-ui').addEventListener('click', () => openManager());
   $('options').addEventListener('click', () => api.runtime.openOptionsPage());

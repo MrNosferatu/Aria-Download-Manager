@@ -101,10 +101,17 @@ body.offline .topbar .rate b { color: var(--on-surface-var); }
   & .cmdrow { display: flex; align-items: center; gap: 8px; width: 100%; }
   & code { flex: 1; padding: 8px 12px; border-radius: var(--r-sm); background: var(--surface-low); color: var(--on-surface); text-align: left; overflow-wrap: anywhere; user-select: all; }
 }
+/* Pause all, with the by-kind menu joined to it. */
+.splitbtn {
+  display: inline-flex;
+  & > .btn:first-child { border-start-end-radius: 0; border-end-end-radius: 0; }
+  & > .btn:last-child { border-start-start-radius: 0; border-end-start-radius: 0; padding-inline: 6px; margin-inline-start: 1px; }
+}
 .banner {
   display: flex; align-items: center; gap: 12px; padding: 10px 10px 10px 16px; margin-bottom: 14px;
   border-radius: var(--r-md); background: var(--surface-high);
   & > div { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+  & > .btn { flex: none; white-space: nowrap; }
   &.err { background: var(--error-container); }
 }
 

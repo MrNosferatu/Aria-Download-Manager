@@ -1065,7 +1065,7 @@ Column {
                     size: 36
                     kind: "tonal"
                     text: "Browse…"
-                    leadingIcon: "folder_open"
+                    icon: "folder_open"
                     onClicked: {
                         Proc.runCommand("ariaDownloadManager.torrentPicker",
                                         ["zenity", "--file-selection",

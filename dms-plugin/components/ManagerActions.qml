@@ -34,6 +34,22 @@ Row {
     //: header keeps only the way out (board 10).
     readonly property bool connected: !!service && service.connected
 
+    //: The session pause: every transfer halted, each download kept as it
+    //: was. Tinted while the session is paused.
+    DankActionButton {
+        visible: actions.connected
+        iconName: actions.usable && actions.service.sessionPaused ? "play_circle" : "pause_circle"
+        tooltipText: actions.usable && actions.service.sessionPaused
+                     ? "Resume the session (" + actions.service.sessionHeld + " halted)"
+                     : "Pause the session: halt every transfer, keep each download as it is"
+        buttonSize: 36
+        iconSize: 20
+        iconColor: actions.usable && actions.service.sessionPaused ? Theme.primary : Theme.surfaceText
+        enabled: actions.usable
+        opacity: enabled ? 1 : 0.4
+        onClicked: actions.service.toggleSession()
+    }
+
     DankActionButton {
         visible: actions.connected
         iconName: actions.flipAction.icon
@@ -45,6 +61,59 @@ Row {
         enabled: actions.usable
         opacity: enabled ? 1 : 0.4
         onClicked: actions.service.post(actions.flipAction.path, null, actions.flipAction.ok)
+    }
+
+    //: Pause or resume only one kind: torrents, or direct links.
+    DankActionButton {
+        visible: actions.connected
+        iconName: "expand_more"
+        tooltipText: "Pause or resume only torrents, or only direct links"
+        buttonSize: 36
+        iconSize: 20
+        iconColor: Theme.surfaceText
+        enabled: actions.usable
+        opacity: enabled ? 1 : 0.4
+        onClicked: kindMenu.toggle()
+
+        MenuPopup {
+            id: kindMenu
+
+            alignEnd: true
+            menuWidth: 220
+            entries: [{
+                    "heading": "Pause"
+                }, {
+                    "icon": "pause",
+                    "text": "All downloads"
+                }, {
+                    "icon": "pause",
+                    "text": "Torrents only"
+                }, {
+                    "icon": "pause",
+                    "text": "Direct links only"
+                }, {
+                    "heading": "Resume"
+                }, {
+                    "icon": "play_arrow",
+                    "text": "All downloads"
+                }, {
+                    "icon": "play_arrow",
+                    "text": "Torrents only"
+                }, {
+                    "icon": "play_arrow",
+                    "text": "Direct links only"
+                }]
+            onTriggered: index => {
+                const kinds = [null, "all", "torrent", "direct", null, "all", "torrent", "direct"]
+                const kind = kinds[index]
+                if (!kind)
+                    return
+                if (index < 4)
+                    actions.service.pauseKind(kind)
+                else
+                    actions.service.resumeKind(kind)
+            }
+        }
     }
 
     //: Clearing asks first: one stray click would empty the list.
@@ -87,12 +156,13 @@ Row {
     }
 
     //: When the downloads finish: shut down, suspend, or nothing (a one-off);
-    //: tinted while one is set.
+    //: tinted while one is set. "Downloads done" while nothing is: a power icon
+    //: there read as "quit the manager".
     DankActionButton {
         readonly property string armed: actions.connected ? (actions.service.afterAll.action || "") : ""
 
         visible: actions.connected
-        iconName: armed === "suspend" ? "bedtime" : "power_settings_new"
+        iconName: armed === "suspend" ? "bedtime" : armed === "shutdown" ? "power_settings_new" : "download_done"
         tooltipText: armed ? "When downloads finish: " + (armed === "shutdown" ? "shut down" : "suspend") : "When downloads finish…"
         buttonSize: 36
         iconSize: 20

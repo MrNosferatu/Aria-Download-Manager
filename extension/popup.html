@@ -46,9 +46,19 @@
 
 <div id="list" class="plist" hidden></div>
 
+<div id="bulk-kind-row" class="bulkkind" hidden>
+  <span class="hint">Pause and resume</span>
+  <div class="seg seg-sm" role="group" aria-label="Pause and resume which downloads" id="bulk-kind">
+    <button type="button" data-kind="all" aria-pressed="true"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 16.17 4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z"/></svg>All</button>
+    <button type="button" data-kind="torrent" aria-pressed="false"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 16.17 4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z"/></svg>Torrents</button>
+    <button type="button" data-kind="direct" aria-pressed="false"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 16.17 4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z"/></svg>Direct</button>
+  </div>
+</div>
+
 <div id="bulk" class="bulk3" hidden>
   <button id="b-pause" type="button"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 19h4V5H6v14zm8-14v14h4V5h-4z"/></svg><span>Pause all</span></button>
   <button id="b-resume" type="button"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg><span>Resume</span></button>
+  <button id="b-session" type="button" title="Halt every transfer, keeping each download as it is"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 16h2V8H9v8zm3-14C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8zm1-4h2V8h-2v8z"/></svg><span>Session</span></button>
   <button id="b-clear" type="button"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M16 11h-1V3c0-1.1-.9-2-2-2h-2c-1.1 0-2 .9-2 2v8H8c-2.76 0-5 2.24-5 5v7h18v-7c0-2.76-2.24-5-5-5zm3 10h-2v-3c0-.55-.45-1-1-1s-1 .45-1 1v3h-2v-3c0-.55-.45-1-1-1s-1 .45-1 1v3H9v-3c0-.55-.45-1-1-1s-1 .45-1 1v3H5v-5c0-1.65 1.35-3 3-3h8c1.65 0 3 1.35 3 3v5z"/></svg><span>Clear</span></button>
 </div>
 
@@ -59,10 +69,9 @@
 
 <form id="add" class="addrow">
   <input id="url" placeholder="Paste a link or magnet" autocomplete="off" aria-label="Link to download">
-  <!-- Hidden file input for .torrent files -->
-  <input id="torrent-file" type="file" accept=".torrent" aria-hidden="true" tabindex="-1" style="display:none">
+  <input id="torrent-file" type="file" accept=".torrent" tabindex="-1" hidden>
   <button type="button" id="torrent-btn" class="btn btn-icon" title="Open a .torrent file" aria-label="Open a .torrent file">
-    <svg class="ico" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8l-6-6zM9 17v-4l-2 2-1.41-1.41L9 10.17l3.41 3.42L11 15l-2-2v4H9zm7-9h-5V3l5 5z"/></svg>
+    <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8l-6-6zM9 17v-4l-2 2-1.41-1.41L9 10.17l3.41 3.42L11 15l-2-2v4H9zm7-9h-5V3l5 5z"/></svg>
   </button>
   <button type="submit" class="btn btn-primary">Add</button>
 </form>

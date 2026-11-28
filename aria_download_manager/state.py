@@ -237,6 +237,8 @@ class Poller:
         #: Other engines' downloads (qBittorrent): async callables returning
         #: (rows, {"dl_info_speed", "up_info_speed"}) or None while unavailable.
         self.sources: list[Any] = []
+        #: The session pause (session.Session), when there is one.
+        self.session = None
         self._task: asyncio.Task | None = None
         self._wake = asyncio.Event()
         self._fail_streak = 0
@@ -286,7 +288,10 @@ class Poller:
                 snapshot = await self.poll_once()
                 if snapshot is not None:
                     # Rules act through aria2's RPC, so they judge aria2's rows only.
-                    await self.rules.evaluate(aria2_only(snapshot), dt)
+                    # A paused session has every download at 0 B/s on purpose:
+                    # nothing there for a stall rule to recover.
+                    if not (self.session and self.session.paused):
+                        await self.rules.evaluate(aria2_only(snapshot), dt)
                     snapshot["rules"] = self.rules.public_state()
                     for name, provider in self.extras.items():
                         try:
@@ -371,10 +376,12 @@ class Poller:
                 downloads.append(row)
         stat = stat or {}
         extra_up = 0
+        others_seen = False
         for source in self.sources:
             result = await source()
             if not result:
                 continue
+            others_seen = True
             rows, transfer = result
             for row in rows:
                 self._measure_speed(row, now)
@@ -390,6 +397,12 @@ class Poller:
             if row.get("status") == "active":
                 down_total += row["speed"]
                 row["eta"] = round(left / row["speed"]) if row["speed"] > 0 and left > 0 else None
+        if self.session is not None and self.session.paused:
+            # Halted, but each download keeps the status it had (session.py).
+            await self.session.enforce(downloads, others_seen)
+            down_total = sum(row["speed"] for row in downloads if row.get("status") == "active")
+            extra_up = 0
+            stat = {**stat, "uploadSpeed": 0}
         others = [d for d in downloads if d.get("engine", "aria2") != "aria2"]
         # Forget downloads that have gone away, so the map cannot grow forever.
         live = {d["gid"] for d in downloads if d["gid"]}
@@ -405,20 +418,19 @@ class Poller:
             # checking it only ever produced a false "File missing".
             if path and not row.get("isMetadata") and row.get("status") in ("complete", "error"):
                 row["fileExists"] = os.path.exists(path)
-        def others_in(*statuses: str) -> int:
-            return len([d for d in others if d.get("status") in statuses])
+        def rows_in(*statuses: str) -> int:
+            return len([d for d in downloads if d.get("status") in statuses])
 
+        # From the rows rather than aria2's lists, so a paused session's held
+        # downloads count as what they show.
         counts = {
-            "active": len(active or []) + others_in("active"),
-            "waiting": len([d for d in (waiting or []) if d.get("status") == "waiting"])
-            + others_in("waiting"),
-            "paused": len([d for d in (waiting or []) if d.get("status") == "paused"])
-            + others_in("paused"),
-            "stopped": len(stopped or []) + others_in("complete", "error"),
-            "error": len([d for d in (stopped or []) if d.get("status") == "error"])
-            + others_in("error"),
-            "complete": len([d for d in (stopped or []) if d.get("status") == "complete"])
-            + others_in("complete"),
+            "active": rows_in("active"),
+            "waiting": rows_in("waiting"),
+            "paused": rows_in("paused"),
+            "stopped": len(stopped or []) + len([d for d in others
+                                                 if d.get("status") in ("complete", "error")]),
+            "error": rows_in("error"),
+            "complete": rows_in("complete"),
             #: Everything aria2 is still holding, which is what an "All" view
             #: shows. Note aria2 forgets stopped downloads when it restarts or
             #: is purged; the history is the durable record.

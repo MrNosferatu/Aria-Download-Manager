@@ -347,6 +347,34 @@ async def test_e2e(tmp_dir: Path) -> None:
             check("global download limit mirrored", prefs.get("dl_limit") == 2 * 1024 ** 2,
                   str(prefs.get("dl_limit")))
 
+            # ---- the session pause, and pause all by kind ----------------------------
+            async def qb_status(h):
+                found = await app.state.qb.client.torrents([h])
+                return qbt.status_of(str(found[0].get("state", ""))) if found else None
+
+            before = (row(want_gid) or {}).get("status")
+            status, body = await call("POST", "/api/session/pause")
+            check("session pause stops the torrent in qBittorrent",
+                  status == 200 and await wait_for(lambda: _is_paused(qb_status(want_hash.lower())), 10),
+                  str(body))
+            check("its row keeps the status it had, held by the session",
+                  await wait_for(lambda: (row(want_gid) or {}).get("sessionHeld")
+                                 and (row(want_gid) or {}).get("status") == before, 10), str(row(want_gid)))
+            await call("POST", "/api/global/pause-all?kind=direct")
+            await asyncio.sleep(1)
+            check("pausing direct links leaves a held torrent held",
+                  (row(want_gid) or {}).get("sessionHeld") is True, str(row(want_gid)))
+            status, body = await call("POST", "/api/session/resume")
+            check("session resume starts it again",
+                  status == 200 and await wait_for(lambda: _not_paused(qb_status(want_hash.lower())), 10),
+                  str(body))
+            await call("POST", "/api/global/pause-all?kind=torrent")
+            check("pause all torrents stops it",
+                  await wait_for(lambda: _is_paused(qb_status(want_hash.lower())), 10))
+            await call("POST", "/api/global/resume-all?kind=torrent")
+            check("resume all torrents starts it",
+                  await wait_for(lambda: _not_paused(qb_status(want_hash.lower())), 10))
+
             # ---- removing -----------------------------------------------------------
             status, _ = await call("DELETE", f"/api/download/{have_gid}?delete_files=true")
             check("removed with its files", status == 200
@@ -364,6 +392,14 @@ async def test_e2e(tmp_dir: Path) -> None:
         web.shutdown()
     check("managed qbittorrent-nox stopped with the manager",
           qb_proc is not None and qb_proc.returncode is not None)
+
+
+async def _is_paused(coro) -> bool:
+    return await coro == "paused"
+
+
+async def _not_paused(coro) -> bool:
+    return await coro not in ("paused", None)
 
 
 async def main() -> int:

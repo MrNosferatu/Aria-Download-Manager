@@ -43,7 +43,9 @@ The installer, safe to run again after a `git pull`:
 2. installs the Python dependencies into `.venv` if the system Python lacks them;
 3. starts the manager as a systemd user service, now and at every login;
 4. registers the extension's native-messaging bridge;
-5. links and enables the DankBar plugin if DankMaterialShell is installed.
+5. registers a handler for `.torrent` files, magnet links and metalinks, and
+   offers to make it the default for them;
+6. links and enables the DankBar plugin if DankMaterialShell is installed.
 
 `./install.sh --dry-run` shows what it would do; `-y` skips the questions.
 
@@ -68,6 +70,8 @@ window. Useful key bindings:
 ```sh
 dms ipc call ariaDownloadManager toggle        # the bar panel
 dms ipc call ariaDownloadManager toggleWindow  # the standalone window
+dms ipc call ariaDownloadManager toggleSession # pause / resume the session
+dms ipc call ariaDownloadManager pauseKind torrent  # or direct; resumeKind too
 ```
 
 More in [dms-plugin/README.md](dms-plugin/README.md).
@@ -78,6 +82,17 @@ More in [dms-plugin/README.md](dms-plugin/README.md).
   the *Send downloads to Aria* switch, and *open the full manager*.
 - **Right-click** a link, image, video, page or selection to send it; Alt+click
   sends any link.
+- **Open a `.torrent` or magnet anywhere:** double-click it in the file
+  manager, or let the browser open it, and it is added to the manager (which is
+  started if it is not running). The installer asks to make this the default;
+  to do it later: `xdg-mime default aria-download-manager.desktop
+  application/x-bittorrent x-scheme-handler/magnet`.
+- **Pause the session** (the ⏸ circle in the manager's header, the popup, the
+  DankBar panel): like qBittorrent's, every transfer halts but each download
+  keeps its state — a running one still shows as running — and resuming the
+  session carries on from exactly there; anything added meanwhile waits.
+  **Pause all / Resume all** can be limited to torrents or to direct links
+  (the ▾ beside Pause all, or the popup's *All · Torrents · Direct*).
 - **Manager page / DankBar panel:** downloads with details (files, peers,
   piece map, options), Add, the automatic Actions, and Settings (*Simple* or
   every aria2 option under *Advanced*).
@@ -109,6 +124,7 @@ Everything is editable in the UI; it is stored in `config.yaml` (created from
 | "Aria Download Manager is not running" | `systemctl --user status aria-download-manager`; logs with `journalctl --user -u aria-download-manager` |
 | `aria2c exited during startup` | usually a bad option in `aria2.options`; see `~/.local/share/aria-download-manager/aria2.log` |
 | A download still lands in the browser | capture is off, the site is excluded in Settings, or it is a `blob:`/`data:` URL aria2 cannot fetch |
+| Opening a .torrent starts another torrent client | it is still the default: `xdg-mime query default application/x-bittorrent`, then the `xdg-mime default` line under *Using it* |
 | Torrents go to aria2c | qbittorrent-nox is missing or could not start; Settings says why |
 | VPN says "not answering" | the server in the `.conf` is unreachable or the config is wrong; pick another in Settings → VPN (downloads through it wait meanwhile) |
 
@@ -118,7 +134,7 @@ Everything is editable in the UI; it is stored in `config.yaml` (created from
 ./install.sh --uninstall
 ```
 
-Removes the service, the bridge and the plugin link; your downloads, settings
+Removes the service, the bridge, the .torrent / magnet handler and the plugin link; your downloads, settings
 and history stay.
 
 ## Development

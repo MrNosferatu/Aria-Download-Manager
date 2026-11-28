@@ -63,6 +63,30 @@ Singleton {
                  "action": action
              }, action === "shutdown" ? "Will shut down when downloads finish" : (action === "suspend" ? "Will suspend when downloads finish" : "Cancelled: nothing happens when downloads finish"))
     }
+    //: The session pause (session.py): every transfer halted, each download
+    //: kept as it was, until the session resumes.
+    readonly property var session: (snapshot && snapshot.session) || ({})
+    readonly property bool sessionPaused: session.paused === true
+    readonly property int sessionHeld: session.held || 0
+
+    function toggleSession() {
+        if (sessionPaused)
+            post("/api/session/resume", null, "Session resumed")
+        else
+            post("/api/session/pause", null, "Session paused: transfers halted, downloads kept as they are")
+    }
+
+    //: Pause all / Resume all for one kind: "all", "torrent" or "direct".
+    function pauseKind(kind) {
+        post("/api/global/pause-all?kind=" + kind, null,
+             kind === "torrent" ? "Paused all torrents" : kind === "direct" ? "Paused all direct downloads" : "Paused everything")
+    }
+
+    function resumeKind(kind) {
+        post("/api/global/resume-all?kind=" + kind, null,
+             kind === "torrent" ? "Resumed all torrents" : kind === "direct" ? "Resumed all direct downloads" : "Resumed everything")
+    }
+
     readonly property var globalStat: (snapshot && snapshot.global) || ({})
     readonly property var counts: (snapshot && snapshot.counts) || ({})
     readonly property var aria2: (snapshot && snapshot.aria2) || ({})
@@ -651,9 +675,9 @@ Singleton {
         const p = String(path || "")
         if (/^\/api\/downloads(\/file)?$/.test(p) || p === "/api/history/readd" || p === "/api/intake/add")
             return "Couldn't add the download"
-        if (/\/pause$/.test(p) || p === "/api/global/pause-all")
+        if (/\/pause$/.test(p) || p.startsWith("/api/global/pause-all"))
             return "Couldn't pause"
-        if (/\/resume$/.test(p) || p === "/api/global/resume-all")
+        if (/\/resume$/.test(p) || p.startsWith("/api/global/resume-all"))
             return "Couldn't resume"
         if (/\/retry$/.test(p))
             return "Couldn't retry"
@@ -1044,6 +1068,34 @@ Singleton {
         function resumeAll(): string {
             root.post("/api/global/resume-all", null, "Resumed everything")
             return "resumed"
+        }
+
+        //: kind: torrent or direct (anything else means all).
+        function pauseKind(kind: string): string {
+            root.pauseKind(kind === "torrent" || kind === "direct" ? kind : "all")
+            return "paused " + kind
+        }
+
+        function resumeKind(kind: string): string {
+            root.resumeKind(kind === "torrent" || kind === "direct" ? kind : "all")
+            return "resumed " + kind
+        }
+
+        function pauseSession(): string {
+            if (!root.sessionPaused)
+                root.toggleSession()
+            return "session paused"
+        }
+
+        function resumeSession(): string {
+            if (root.sessionPaused)
+                root.toggleSession()
+            return "session resumed"
+        }
+
+        function toggleSession(): string {
+            root.toggleSession()
+            return root.sessionPaused ? "resuming session" : "pausing session"
         }
     }
 

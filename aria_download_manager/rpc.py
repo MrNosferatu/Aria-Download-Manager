@@ -60,6 +60,14 @@ class Aria2RPC:
         #: whichever part of the manager adds it (see seeding.DownloadOnly).
         #: (options, uris, torrent) -> options
         self.prepare_add: Callable[..., dict] | None = None
+        #: The session pause (session.Session), when there is one: while the
+        #: session is paused nothing added or resumed through here starts.
+        self.session_pause = None
+
+    @property
+    def _halted(self):
+        gate = self.session_pause
+        return gate if gate is not None and gate.paused else None
 
     def _prepared(self, options: dict | None, uris: Any = None, torrent: Any = None) -> dict:
         options = dict(options or {})
@@ -160,10 +168,16 @@ class Aria2RPC:
         options: dict | None = None,
         position: int | None = None,
     ) -> str:
+        gate = self._halted
+        if gate:
+            options = {**(options or {}), "pause": "true"}
         params: list[Any] = [list(uris), self._prepared(options, uris=list(uris))]
         if position is not None:
             params.append(int(position))
-        return await self.call("aria2.addUri", *params)
+        gid = await self.call("aria2.addUri", *params)
+        if gate:
+            gate.hold(gid)
+        return gid
 
     async def add_torrent(
         self,
@@ -172,19 +186,32 @@ class Aria2RPC:
         options: dict | None = None,
         position: int | None = None,
     ) -> str:
+        gate = self._halted
+        if gate:
+            options = {**(options or {}), "pause": "true"}
         params: list[Any] = [torrent_b64, list(uris or []),
                              self._prepared(options, torrent=torrent_b64)]
         if position is not None:
             params.append(int(position))
-        return await self.call("aria2.addTorrent", *params)
+        gid = await self.call("aria2.addTorrent", *params)
+        if gate:
+            gate.hold(gid)
+        return gid
 
     async def add_metalink(
         self, metalink_b64: str, options: dict | None = None, position: int | None = None
     ) -> list[str]:
+        gate = self._halted
+        if gate:
+            options = {**(options or {}), "pause": "true"}
         params: list[Any] = [metalink_b64, self._prepared(options)]
         if position is not None:
             params.append(int(position))
-        return await self.call("aria2.addMetalink", *params)
+        gids = await self.call("aria2.addMetalink", *params)
+        if gate:
+            for gid in gids or []:
+                gate.hold(gid)
+        return gids
 
     async def tell_status(self, gid: str, keys: Sequence[str] | None = None) -> dict:
         if keys:
@@ -192,9 +219,21 @@ class Aria2RPC:
         return await self.call("aria2.tellStatus", gid)
 
     async def pause(self, gid: str, force: bool = False) -> str:
+        # Held by a paused session, it is paused underneath already: pausing it
+        # now means it stays paused when the session resumes.
+        gate = self._halted
+        if gate and gate.release(gid):
+            return gid
         return await self.call("aria2.forcePause" if force else "aria2.pause", gid)
 
     async def unpause(self, gid: str) -> str:
+        gate = self._halted
+        if gate:
+            # Starts with the session, not now.
+            status = await self.tell_status(gid, ["status"])
+            if status.get("status") == "paused":
+                gate.hold(gid)
+            return gid
         return await self.call("aria2.unpause", gid)
 
     async def remove(self, gid: str, force: bool = False) -> str:
@@ -228,9 +267,19 @@ class Aria2RPC:
         return await self.call("aria2.getPeers", gid)
 
     async def pause_all(self, force: bool = False) -> str:
+        gate = self._halted
+        if gate:
+            for gid in [g for g in gate.held if not g.startswith("qb-")]:
+                gate.release(gid)
         return await self.call("aria2.forcePauseAll" if force else "aria2.pauseAll")
 
     async def unpause_all(self) -> str:
+        gate = self._halted
+        if gate:
+            for row in await self.call("aria2.tellWaiting", 0, 1000, ["gid", "status"]) or []:
+                if row.get("status") == "paused":
+                    gate.hold(row["gid"])
+            return "OK"
         return await self.call("aria2.unpauseAll")
 
     async def purge_results(self) -> str:

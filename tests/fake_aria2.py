@@ -105,6 +105,9 @@ class FakeDownload:
         if self.status == "active":
             self.pause_count += 1
             self.status = "paused"
+        elif self.status == "waiting":
+            # Real aria2 pauses a queued download too; it keeps its place.
+            self.status = "paused"
 
     def unpause(self) -> None:
         if self.status == "paused":

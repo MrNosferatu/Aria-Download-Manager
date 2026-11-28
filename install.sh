@@ -4,13 +4,14 @@
 #   - the Python dependencies, in ./.venv if the system Python lacks them
 #   - a systemd user service that starts the manager at login
 #   - the browser extension's native-messaging bridge
+#   - a desktop entry that opens .torrent files and magnet links in the manager
 #   - the DankMaterialShell plugin, when DMS is installed
 # Safe to run again (after a git pull, or a move of the checkout).
 #
 #   ./install.sh               install, asking before anything that needs sudo
 #   ./install.sh -y            install, answering yes
 #   ./install.sh --dry-run     print what would be done, change nothing
-#   ./install.sh --uninstall   remove the service, bridge and plugin link
+#   ./install.sh --uninstall   remove the service, bridge, file handler, plugin link
 #                              (downloads, history and settings are kept)
 set -euo pipefail
 
@@ -20,6 +21,8 @@ UNIT_DIR="$HOME/.config/systemd/user"
 UNIT="$UNIT_DIR/aria-download-manager.service"
 DMS_PLUGIN="$HOME/.config/dms/plugins/ariaDownloadManager"
 HOST=aria_download_manager
+DESKTOP_ID=aria-download-manager.desktop
+OPEN_TYPES=(application/x-bittorrent x-scheme-handler/magnet application/metalink4+xml application/metalink+xml)
 RELEASES=https://github.com/MrNosferatu/Aria-Download-Manager/releases
 
 YES=0
@@ -30,7 +33,7 @@ for arg in "$@"; do
     -y | --yes) YES=1 ;;
     --dry-run) DRY=1 ;;
     --uninstall) UNINSTALL=1 ;;
-    -h | --help) sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h | --help) sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "unknown option: $arg (see --help)" >&2; exit 2 ;;
   esac
 done
@@ -64,6 +67,10 @@ if ((UNINSTALL)); then
     [[ -f "$f" ]] && run rm -f "$f"
   done
   run rm -f "$HOME/.local/share/aria-download-manager/native-host"
+  say "Removing the .torrent / magnet handler"
+  run rm -f "${XDG_DATA_HOME:-$HOME/.local/share}/applications/$DESKTOP_ID" \
+            "$HOME/.local/share/aria-download-manager/open"
+  have update-desktop-database && run update-desktop-database "${XDG_DATA_HOME:-$HOME/.local/share}/applications" || true
   if [[ -L "$DMS_PLUGIN" && "$(readlink -f "$DMS_PLUGIN")" == "$ROOT/dms-plugin" ]]; then
     say "Removing the DankBar plugin link"
     run rm -f "$DMS_PLUGIN"
@@ -163,6 +170,18 @@ run systemctl --user restart aria-download-manager.service
 # ---------------------------------------------------------------- browser bridge
 say "Registering the browser extension's bridge"
 run "$PY" -m aria_download_manager --install-native-host
+
+# ---------------------------------------------------------------- open handler
+say "Registering the .torrent / magnet handler"
+run "$PY" -m aria_download_manager --install-desktop-entry | sed -n -e '/^\(launcher\|desktop\) /s/^/    /p' -e '/\[dry-run\]/p'
+if have xdg-mime; then
+  current=$(xdg-mime query default application/x-bittorrent 2>/dev/null || true)
+  if [[ "$current" == "$DESKTOP_ID" && "$(xdg-mime query default x-scheme-handler/magnet 2>/dev/null)" == "$DESKTOP_ID" ]]; then
+    note "already the default for .torrent files and magnet links"
+  elif ask "Make it the default for .torrent files and magnet links${current:+ (now: $current)}?"; then
+    run xdg-mime default "$DESKTOP_ID" "${OPEN_TYPES[@]}"
+  fi
+fi
 
 # ---------------------------------------------------------------- DankBar
 if have dms && [[ -d "$HOME/.config/dms" ]]; then

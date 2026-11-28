@@ -43,6 +43,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="register the browser extension's native-messaging host (IPC bridge) and exit",
     )
     parser.add_argument(
+        "--install-desktop-entry",
+        action="store_true",
+        help="register the handler that adds .torrent files and magnet links opened "
+        "from the file manager or the browser, and exit",
+    )
+    parser.add_argument(
         "--chrome-extension-id",
         action="append",
         default=[],
@@ -93,6 +99,15 @@ def main(argv: list[str] | None = None) -> int:
             print(line)
         print(f"socket     {socket_path}")
         print("Restart the browser (or reload the extension) to pick it up.")
+        return 0
+
+    if args.install_desktop_entry:
+        from .opener import MIME_TYPES, install as install_opener
+
+        for line in install_opener(socket_path_for(cfg), DEFAULT_STATE_DIR):
+            print(line)
+        print("Make it the default with:")
+        print(f"  xdg-mime default aria-download-manager.desktop {' '.join(MIME_TYPES)}")
         return 0
 
     if args.print_argv:

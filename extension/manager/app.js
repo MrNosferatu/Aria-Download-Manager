@@ -323,6 +323,8 @@ function applyState(state) {
   flip.dataset.mode = busy ? 'pause' : 'resume';
   flip.innerHTML = `${icon(busy ? 'pause' : 'play')}<span>${busy ? 'Pause all' : 'Resume all'}</span>`;
   flip.disabled = !aria2.running || (!busy && !waiting);
+  $('#btn-flip-kind').disabled = !aria2.running;
+  renderSession();
   $('#btn-purge').disabled = !((counts.stopped || 0) + pastEntries().length > 0);
   renderVpnStatus();
   renderAfterAll();
@@ -409,6 +411,8 @@ function setCount(filter, value) {
 const ICONS = {
   pause: 'M6 19h4V5H6v14zm8-14v14h4V5h-4z',
   play: 'M8 5v14l11-7z',
+  pausecircle: 'M9 16h2V8H9v8zm3-14C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8zm1-4h2V8h-2v8z',
+  playcircle: 'M10 16.5l6-4.5-6-4.5v9zM12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8z',
   drop: 'M7 10l5 5 5-5z',
   edit: 'M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04a1 1 0 0 0 0-1.41l-2.34-2.34a1 1 0 0 0-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z',
   copy: 'M16 1H4c-1.1 0-2 .9-2 2v14h2V3h12V1zm3 4H8c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h11c1.1 0 2-.9 2-2V7c0-1.1-.9-2-2-2zm0 16H8V7h11v14z',
@@ -423,6 +427,7 @@ const ICONS = {
   // An empty icon: keeps a menu's labels in line beside a ticked one.
   none: '',
   power: 'M13 3h-2v10h2V3zm4.83 2.17-1.42 1.42A6.92 6.92 0 0 1 19 12c0 3.87-3.13 7-7 7a6.995 6.995 0 0 1-4.42-12.42L6.17 5.17A8.932 8.932 0 0 0 3 12a9 9 0 0 0 18 0c0-2.74-1.23-5.18-3.17-6.83z',
+  downloadDone: 'M5 18h14v2H5v-2zm4.6-2.7L5 10.7l2-1.9 2.6 2.6L17 4l2 2-9.4 9.3z',
   bedtime: 'M12.34 2.02C6.59 1.82 2 6.42 2 12c0 5.52 4.48 10 10 10 3.71 0 6.93-2.02 8.66-5.02-7.51-.25-12.09-8.43-8.32-14.96z',
   shield: 'M12 1 3 5v6c0 5.55 3.84 10.74 9 12 5.16-1.26 9-6.45 9-12V5l-9-4z',
   check: 'M9 16.17 4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z',
@@ -658,6 +663,11 @@ function metaFor(dl) {
   // A finish action at work on it (the manager's finishing.py).
   const job = (S.state?.finishing || []).find((j) => j.gid === dl.gid && j.status === 'running');
   if (job) return `${job.action === 'extract' ? 'Extracting' : 'Running command'} · ${escapeHtml(job.what)}`;
+  // Held by the session pause: shown as it was, said plainly that it waits.
+  if (dl.sessionHeld) {
+    const where = dl.total ? `${fmtBytes(dl.completed)} of ${fmtBytes(dl.total)}` : fmtBytes(dl.completed);
+    return `${where} · ${dl.status === 'waiting' ? 'Queued' : 'Halted'} · session paused`;
+  }
   if (dl.isMetadata) return `Asking peers for the file list · ${dl.connections || 0} connected`;
   if (dl.status === 'active' && !(dl.completed > 0) && !(dl.downloadSpeed > 0)) return 'Connecting…';
   if (dl.verifyPending || (dl.verifiedLength > 0 && dl.status === 'active' && dl.completed >= dl.total)) {
@@ -2286,6 +2296,8 @@ function renderAfterAll() {
   const after = S.state?.afterAll || {};
   const btn = $('#btn-after');
   btn.classList.toggle('is-active', Boolean(after.action));
+  // "Downloads done" until one is chosen: a power icon there read as "quit".
+  btn.innerHTML = icon(after.action === 'suspend' ? 'bedtime' : after.action === 'shutdown' ? 'power' : 'downloadDone');
   btn.title = after.action ? `When downloads finish: ${AFTER_WORDS[after.action][0].toLowerCase()}` : 'When downloads finish…';
   const banner = $('#after-banner');
   banner.hidden = !after.deadline;
@@ -2294,6 +2306,38 @@ function renderAfterAll() {
   const left = Math.max(0, Math.round(after.deadline - Date.now() / 1000));
   $('#after-title').textContent = `${AFTER_WORDS[after.action]?.[1] || 'Shutting down'} in ${left} s`;
   if (left > 0) afterTick = setTimeout(renderAfterAll, 1000);
+}
+
+//: The session pause: one toggle in the header, a banner while it holds.
+function renderSession() {
+  const session = S.state?.session || {};
+  const btn = $('#btn-session');
+  btn.classList.toggle('is-active', Boolean(session.paused));
+  btn.innerHTML = icon(session.paused ? 'playcircle' : 'pausecircle');
+  const label = session.paused ? 'Resume the session' : 'Pause the session: halt every transfer, keep each download as it is';
+  btn.title = label;
+  btn.setAttribute('aria-label', session.paused ? 'Resume the session' : 'Pause the session');
+  btn.disabled = !(S.state?.aria2 || {}).running;
+  $('#session-banner').hidden = !session.paused;
+  if (session.paused) {
+    const n = session.held || 0;
+    const since = session.since ? ` since ${new Date(session.since * 1000).toLocaleTimeString()}` : '';
+    $('#session-why').textContent = `${n} download${n === 1 ? '' : 's'} halted where ${n === 1 ? 'it is' : 'they are'}${since}; `
+      + 'anything added waits for the session.';
+  }
+}
+
+function toggleSession() {
+  const paused = Boolean(S.state?.session?.paused);
+  post(paused ? '/api/session/resume' : '/api/session/pause', null,
+    paused ? 'Session resumed' : 'Session paused: transfers halted, downloads kept as they are');
+}
+
+const KIND_WORDS = { all: 'everything', torrent: 'all torrents', direct: 'all direct downloads' };
+
+function pauseResumeAll(pause, kind = 'all') {
+  post(`/api/global/${pause ? 'pause-all' : 'resume-all'}?kind=${kind}`, null,
+    `${pause ? 'Paused' : 'Resumed'} ${KIND_WORDS[kind]}`);
 }
 
 function setAfterAll(action) {
@@ -3732,11 +3776,23 @@ function init() {
   for (const btn of $$('#add-mode [data-mode]')) btn.addEventListener('click', () => setAddMode(btn.dataset.mode));
   for (const btn of $$('#settings-mode [data-mode]')) btn.addEventListener('click', () => setSettingsMode(btn.dataset.mode));
 
-  $('#btn-flip').addEventListener('click', (e) => {
-    const pause = e.currentTarget.dataset.mode === 'pause';
-    post(pause ? '/api/global/pause-all' : '/api/global/resume-all', null,
-      pause ? 'Paused everything' : 'Resumed everything');
+  $('#btn-flip').addEventListener('click', (e) => pauseResumeAll(e.currentTarget.dataset.mode === 'pause'));
+  $('#btn-flip-kind').addEventListener('click', () => {
+    const r = $('#btn-flip').getBoundingClientRect();
+    popMenu(r.left, r.bottom + 4, [
+      'Pause',
+      ['pause', 'All downloads', () => pauseResumeAll(true, 'all')],
+      ['pause', 'Torrents only', () => pauseResumeAll(true, 'torrent')],
+      ['pause', 'Direct links only', () => pauseResumeAll(true, 'direct')],
+      null,
+      'Resume',
+      ['play', 'All downloads', () => pauseResumeAll(false, 'all')],
+      ['play', 'Torrents only', () => pauseResumeAll(false, 'torrent')],
+      ['play', 'Direct links only', () => pauseResumeAll(false, 'direct')],
+    ]);
   });
+  $('#btn-session').addEventListener('click', toggleSession);
+  $('#session-resume').addEventListener('click', toggleSession);
   $('#btn-after').addEventListener('click', () => {
     const r = $('#btn-after').getBoundingClientRect();
     const now = S.state?.afterAll?.action || '';
@@ -3811,10 +3867,19 @@ function init() {
   const ext = globalThis.browser || globalThis.chrome;
   ext?.runtime?.sendMessage?.({ type: 'seen' })?.catch?.(() => {});
 
-  // The popup's "Open log" lands here with #log.
+  // The popup's "Open log" lands here with #log, its torrent button with #add.
   if (location.hash === '#log') revealLog();
   else if (location.hash === '#rules' || location.hash === '#settings') switchTab(location.hash.slice(1));
   else switchTab('downloads');
+  // The popup's torrent button, on Firefox: pick the file here, in a tab.
+  // An open manager only sees the hash change, so listen for that too.
+  const addFromHash = () => {
+    if (location.hash !== '#add') return;
+    history.replaceState(null, '', location.pathname);
+    if (!$('#add-dialog').open) openAdd();
+  };
+  addFromHash();
+  window.addEventListener('hashchange', addFromHash);
 
   connect();
 }
