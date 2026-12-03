@@ -67,7 +67,7 @@ Row {
     DankActionButton {
         visible: actions.connected
         iconName: "expand_more"
-        tooltipText: "Pause or resume only torrents, or only direct links"
+        tooltipText: kindMenu.opened ? "" : "Pause or resume only torrents, or only direct links"
         buttonSize: 36
         iconSize: 20
         iconColor: Theme.surfaceText
@@ -124,7 +124,7 @@ Row {
 
         visible: actions.connected
         iconName: actions.purgeAction.icon
-        tooltipText: count > 0 ? Actions.tooltipFor(actions.purgeAction) + " (" + count + ")" : "Nothing finished to clear"
+        tooltipText: purgeConfirm.opened ? "" : count > 0 ? Actions.tooltipFor(actions.purgeAction) + " (" + count + ")" : "Nothing finished to clear"
         buttonSize: 36
         iconSize: 20
         iconColor: Theme.surfaceText
@@ -163,7 +163,7 @@ Row {
 
         visible: actions.connected
         iconName: armed === "suspend" ? "bedtime" : armed === "shutdown" ? "power_settings_new" : "download_done"
-        tooltipText: armed ? "When downloads finish: " + (armed === "shutdown" ? "shut down" : "suspend") : "When downloads finish…"
+        tooltipText: afterMenu.opened ? "" : armed ? "When downloads finish: " + (armed === "shutdown" ? "shut down" : "suspend") : "When downloads finish…"
         buttonSize: 36
         iconSize: 20
         iconColor: armed ? Theme.primary : Theme.surfaceText

@@ -655,6 +655,13 @@ Item {
     DankFlickable {
         id: flick
 
+        fadeEdges: false
+        // Fades the content itself: DMS's fade paints a band on a translucent window.
+        layer.enabled: contentHeight > height + 1
+        layer.effect: EdgeFade {
+            target: flick
+        }
+
         anchors.top: header.bottom
         anchors.topMargin: 12
         anchors.bottom: errorBar.visible ? errorBar.top : (saveBar.visible ? saveBar.top : parent.bottom)

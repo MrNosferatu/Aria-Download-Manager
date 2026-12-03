@@ -64,8 +64,15 @@ async def _run(argv: list[str], env: dict[str, str]) -> tuple[int, str]:
     return proc.returncode or 0, out.decode("utf-8", "replace")
 
 
-async def _find(list_argv, env, title: re.Pattern, key: str):
-    """Poll the compositor's window list until a tiled window's title matches."""
+async def _find(list_argv, env, title: re.Pattern, key: str, floating_ends: bool = False):
+    """Poll the compositor's window list until a tiled window's title matches.
+
+    ``floating_ends``: a match found floating ends the wait (nothing to do).
+    For a title that is ours alone: the DankBar window opens floating, and a
+    wait kept going would catch it later, tiled by its own "Fill the screen"
+    button, and float it straight back out (the first fill after opening
+    failed, a second one, past the wait, worked).
+    """
     loop = asyncio.get_running_loop()
     deadline = loop.time() + FIND_TIMEOUT
     while True:
@@ -81,6 +88,8 @@ async def _find(list_argv, env, title: re.Pattern, key: str):
             fresh = [w for w in matches if not (w.get("is_floating") or w.get("floating"))]
             if fresh:
                 return fresh[-1]
+            if matches and floating_ends:
+                return None
         if loop.time() >= deadline:
             return None
         await asyncio.sleep(0.15)
@@ -103,7 +112,7 @@ async def float_window(title_part: str, width: int = 0, height: int = 0,
 
     env = niri_env()
     if env:
-        window = await _find(["niri", "msg", "-j", "windows"], env, title, "title")
+        window = await _find(["niri", "msg", "-j", "windows"], env, title, "title", floating_ends=exact)
         if window and window.get("id") is not None:
             wid = str(window["id"])
             await _run(["niri", "msg", "action", "move-window-to-floating", "--id", wid], env)
@@ -115,7 +124,7 @@ async def float_window(title_part: str, width: int = 0, height: int = 0,
 
     env = hyprland_env()
     if env:
-        window = await _find(["hyprctl", "-j", "clients"], env, title, "title")
+        window = await _find(["hyprctl", "-j", "clients"], env, title, "title", floating_ends=exact)
         if window and window.get("address"):
             target = f"address:{window['address']}"
             await _run(["hyprctl", "dispatch", "setfloating", target], env)

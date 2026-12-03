@@ -67,11 +67,13 @@ Column {
                  })
         return out
     }
-    //: A held torrent opens on its files: choosing them is what it waits for.
+    //: A torrent opens on its files: what is in it, and which of them come,
+    //: is what a torrent is about (and what a held one waits for). Anything
+    //: else, and a one-file torrent, opens on the overview.
     readonly property string current: {
         if (tabs.some(t => t.key === section))
             return section
-        return (held && multiFile) ? "files" : "overview"
+        return ((isTorrent || held) && multiFile) ? "files" : "overview"
     }
 
     // ---- files -----------------------------------------------------------

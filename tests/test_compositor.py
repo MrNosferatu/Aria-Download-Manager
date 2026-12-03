@@ -10,6 +10,7 @@ import json
 import os
 import shutil
 import sys
+import time
 import tempfile
 from pathlib import Path
 
@@ -71,8 +72,17 @@ async def run(tmp: Path) -> None:
           and calls() == ["msg action move-window-to-floating --id 2", "msg action center-window --id 2"],
           str(calls()))
 
-    print("\nniri: the maximize button")
     log.unlink()
+    windows.write_text(json.dumps([{"id": 3, "title": "Aria Download Manager", "is_floating": True}]))
+    began = time.monotonic()
+    done = await compositor.float_window("Aria Download Manager", exact=True)
+    check("the DankBar window already floating ends the wait at once (a wait left running caught it "
+          "tiled by its own Fill button and floated it back)",
+          done == "" and not calls() and time.monotonic() - began < 1, f"{done} {calls()}")
+
+    print("\nniri: the maximize button")
+    if log.exists():
+        log.unlink()
     windows.write_text(json.dumps([{"id": 4, "title": "Aria Download Manager", "is_floating": True,
                                     "layout": {"window_size": [1120, 820], "tile_pos_in_workspace_view": [400, 60]}}]))
     done = await compositor.toggle_maximize("Aria Download Manager")

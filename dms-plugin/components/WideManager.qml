@@ -422,7 +422,8 @@ Item {
 
                     StyledText {
                         width: parent.width
-                        text: Fmt.statusLabel(paneHead.d.status) + " · " + Math.floor(paneHead.d.progress || 0) + "%"
+                        text: (paneHead.d.status === "active" && paneHead.d.seeder ? "Seeding" : Fmt.statusLabel(paneHead.d.status))
+                              + " · " + Math.floor(paneHead.d.progress || 0) + "%"
                         font.pixelSize: Theme.fontSizeSmall - 1
                         color: Theme.surfaceVariantText
                     }
@@ -436,14 +437,16 @@ Item {
 
                 readonly property var main: {
                     const d = paneHead.d
+                    // On disk already (finished, or a torrent sharing): open it.
+                    // Stopping the sharing is under Options.
+                    if (manager.service.hasData(d))
+                        return { "icon": "open_in_new", "text": "Open", "run": () => manager.service.openDownload(d) }
                     if (d.status === "active")
                         return { "icon": "pause", "text": "Pause", "run": () => manager.service.setPaused(d.gid, true) }
                     if (d.status === "paused" || d.status === "waiting")
                         return { "icon": "play_arrow", "text": "Resume", "run": () => manager.service.setPaused(d.gid, false) }
                     if (d.status === "error")
                         return { "icon": "refresh", "text": "Retry", "run": () => manager.service.post("/api/download/" + d.gid + "/retry", null, "Added again") }
-                    if (d.status === "complete" && !!d.path && d.fileExists !== false)
-                        return { "icon": "open_in_new", "text": "Open", "run": () => Quickshell.execDetached(["xdg-open", d.path]) }
                     return null
                 }
                 readonly property bool hasFolder: !!(paneHead.d.dir || paneHead.d.path)
@@ -567,6 +570,15 @@ Item {
         }
 
         DankFlickable {
+            id: paneFlick
+
+            fadeEdges: false
+            // Fades the content itself: DMS's fade paints a band on a translucent window.
+            layer.enabled: contentHeight > height + 1
+            layer.effect: EdgeFade {
+                target: paneFlick
+            }
+
             anchors.left: parent.left
             anchors.right: parent.right
             anchors.top: paneHead.bottom
@@ -667,6 +679,15 @@ Item {
         }
 
         DankFlickable {
+            id: pastFlick
+
+            fadeEdges: false
+            // Fades the content itself: DMS's fade paints a band on a translucent window.
+            layer.enabled: contentHeight > height + 1
+            layer.effect: EdgeFade {
+                target: pastFlick
+            }
+
             anchors.left: parent.left
             anchors.right: parent.right
             anchors.top: pastHead.bottom

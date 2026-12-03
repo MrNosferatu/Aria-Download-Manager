@@ -173,6 +173,13 @@ Item {
         DankListView {
             id: list
 
+            fadeEdges: false
+            // Fades the content itself: DMS's fade paints a band on a translucent window.
+            layer.enabled: contentHeight > height + 1
+            layer.effect: EdgeFade {
+                target: list
+            }
+
             anchors.fill: parent
             anchors.margins: 6
             clip: true

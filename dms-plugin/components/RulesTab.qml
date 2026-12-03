@@ -338,6 +338,13 @@ Item {
     DankFlickable {
         id: listFlick
 
+        fadeEdges: false
+        // Fades the content itself: DMS's fade paints a band on a translucent window.
+        layer.enabled: contentHeight > height + 1
+        layer.effect: EdgeFade {
+            target: listFlick
+        }
+
         anchors.top: countLine.bottom
         anchors.topMargin: countLine.visible ? 8 : 12
         anchors.bottom: saveBar.visible ? saveBar.top : parent.bottom
@@ -593,6 +600,13 @@ Item {
     // ---- the open action: beside the list, or in its place (board 2) -------
     DankFlickable {
         id: editorFlick
+
+        fadeEdges: false
+        // Fades the content itself: DMS's fade paints a band on a translucent window.
+        layer.enabled: contentHeight > height + 1
+        layer.effect: EdgeFade {
+            target: editorFlick
+        }
 
         anchors.top: parent.top
         anchors.bottom: saveBar.visible ? saveBar.top : parent.bottom

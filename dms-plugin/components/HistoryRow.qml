@@ -155,7 +155,7 @@ Rectangle {
     }
 
     height: expanded ? 52 + detailLoader.height + 14 : 52
-    radius: expanded ? 18 : 12
+    radius: 14  // the same folded and open, and as download rows
     color: {
         if (selected || current)
             return Theme.withAlpha(Theme.primary, 0.10)
@@ -262,7 +262,7 @@ Rectangle {
             iconSize: 20
             iconName: row.expanded ? "expand_less" : "more_vert"
             iconColor: Theme.surfaceVariantText
-            tooltipText: row.expanded ? "Fold" : "More"
+            tooltipText: historyMenu.opened ? "" : (row.expanded ? "Fold" : "More")
             onClicked: row.expanded ? (row.expanded = false) : historyMenu.toggle()
         }
     }

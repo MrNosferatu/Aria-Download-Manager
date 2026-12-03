@@ -225,19 +225,36 @@ Item {
     readonly property int pastFailed: service ? service.pastFailed : 0
 
     // ---- sort ------------------------------------------------------------
-    //: "queue", "added" or "finished", and whether it runs backwards. Kept in
+    //: "queue", "added", "finished" or "name", and whether it runs backwards. Kept in
     //: the plugin's settings, like the Settings tab's mode, so the list opens
     //: the way it was left. The manager stamps addedAt / finishedAt on every
     //: row, since aria2 itself keeps no timestamps.
-    readonly property var sortFields: ["queue", "added", "finished"]
-    readonly property var sortLabels: ["Queue order", "Date added", "Date completed"]
+    readonly property var sortFields: ["queue", "added", "finished", "name"]
+    readonly property var sortLabels: ["Queue order", "Date added", "Date completed", "Name"]
     //: Each field starts the way people expect it: the queue from the front,
-    //: dates newest first.
+    //: dates newest first, names A to Z.
     readonly property var sortDefaultDesc: ({
             "queue": false,
             "added": true,
-            "finished": true
+            "finished": true,
+            "name": false
         })
+
+    //: Names as people read them: "Episode 2" before "Episode 10", case aside.
+    //: (Done by hand: Qt's localeCompare ignores the "numeric" option.)
+    function compareNames(a, b) {
+        const x = String(a || "").toLowerCase().match(/\d+|\D+/g) || []
+        const y = String(b || "").toLowerCase().match(/\d+|\D+/g) || []
+        for (let i = 0; i < Math.min(x.length, y.length); i++) {
+            if (x[i] === y[i])
+                continue
+            const nx = /^\d/.test(x[i]), ny = /^\d/.test(y[i])
+            if (nx && ny)
+                return (parseInt(x[i], 10) - parseInt(y[i], 10)) || (x[i].length - y[i].length)
+            return x[i].localeCompare(y[i])
+        }
+        return x.length - y.length
+    }
     readonly property string storedSort: {
         const field = service ? service.cfg.downloadSort : ""
         return sortFields.indexOf(field) >= 0 ? field : "queue"
@@ -296,6 +313,8 @@ Item {
             // A finished download has no place in the queue: those follow it
             // (below, with the history), whichever way the queue is turned.
             list.sort((a, b) => (isFinished(a) - isFinished(b)) || (isFinished(a) ? 0 : dir * byQueue(a, b)))
+        } else if (sortField === "name") {
+            list.sort((a, b) => dir * compareNames(a.name, b.name) || byQueue(a, b))
         } else {
             const key = sortField === "added" ? "addedAt" : "finishedAt"
             list.sort((a, b) => {
@@ -325,6 +344,16 @@ Item {
                                                                                         })))
             finished.sort((a, b) => b.at - a.at)
             next = list.filter(d => !isFinished(d)).map(d => d.gid).concat(finished.map(f => f.id))
+        } else if (sortField === "name") {
+            const items = list.map(d => ({
+                                             "id": d.gid,
+                                             "name": d.name || d.gid
+                                         })).concat(past.map(e => ({
+                                                                       "id": "h:" + e.key,
+                                                                       "name": e.name || e.key
+                                                                   })))
+            items.sort((a, b) => dir * compareNames(a.name, b.name))
+            next = items.map(i => i.id)
         } else {
             const live = sortField === "added" ? "addedAt" : "finishedAt"
             const old = sortField === "added" ? "added_at" : "finished_at"
@@ -462,7 +491,8 @@ Item {
             readonly property var shortLabels: ({
                     "queue": "Queue",
                     "added": tab.sortDesc ? "Newest" : "Oldest",
-                    "finished": tab.sortDesc ? "Newest" : "Oldest"
+                    "finished": tab.sortDesc ? "Newest" : "Oldest",
+                    "name": tab.sortDesc ? "Z–A" : "A–Z"
                 })
 
             visible: searchRow.tools
@@ -497,6 +527,7 @@ Item {
                     out.push({
                                  "icon": tab.sortDesc ? "arrow_upward" : "arrow_downward",
                                  "text": tab.sortField === "queue" ? (tab.sortDesc ? "Front of the queue first" : "Back of the queue first")
+                                                                   : tab.sortField === "name" ? (tab.sortDesc ? "A to Z" : "Z to A")
                                                                    : (tab.sortDesc ? "Oldest first" : "Newest first")
                              })
                     return out
@@ -593,6 +624,13 @@ Item {
     //: reachable.
     DankFlickable {
         id: addScroll
+
+        fadeEdges: false
+        // Fades the content itself: DMS's fade paints a band on a translucent window.
+        layer.enabled: contentHeight > height + 1
+        layer.effect: EdgeFade {
+            target: addScroll
+        }
 
         anchors.top: searchRow.bottom
         anchors.topMargin: tab.adding ? Theme.spacingS : 0
@@ -862,6 +900,13 @@ Item {
     // ---- list ------------------------------------------------------------
     DankListView {
         id: list
+
+        fadeEdges: false
+        // Fades the content itself: DMS's fade paints a band on a translucent window.
+        layer.enabled: contentHeight > height + 1
+        layer.effect: EdgeFade {
+            target: list
+        }
 
         anchors.top: clearHistoryConfirm.bottom
         anchors.topMargin: 12

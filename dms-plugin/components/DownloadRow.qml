@@ -325,15 +325,13 @@ Rectangle {
                         row.toggleExpand()
                 }
             }
-        if (seeding)
+        // Sharing means it is all on disk: what is wanted now is the file.
+        // Stop sharing is in the ⋮ menu.
+        if (seeding && canOpen)
             return {
-                "icon": "stop_circle",
-                "text": "Stop sharing",
-                "run": () => service.post("/api/download/" + gid + "/options", {
-                                              "options": {
-                                                  "download-only": "true"
-                                              }
-                                          }, "Stopped sharing")
+                "icon": "open_in_new",
+                "text": "Open",
+                "run": () => row.openFile()
             }
         if (status === "active")
             return {
@@ -382,8 +380,9 @@ Rectangle {
     //: something to open — a finished file, or a torrent being shared.
     readonly property bool canOpen: !!dl.path && !fileMissing && (status === "complete" || seeding)
 
+    //: The file, or a multi-file torrent's own folder (the service decides).
     function openFile() {
-        Quickshell.execDetached(["xdg-open", dl.path])
+        service.openDownload(dl)
     }
 
     //: DMS's own application picker, the shell's "Open with".
@@ -456,6 +455,16 @@ Rectangle {
                          "run": () => openWith()
                      })
         }
+        if (seeding)
+            out.push({
+                         "icon": "stop_circle",
+                         "text": "Stop sharing",
+                         "run": () => service.post("/api/download/" + gid + "/options", {
+                                                       "options": {
+                                                           "download-only": "true"
+                                                       }
+                                                   }, "Stopped sharing")
+                     })
         if (dl.dir || dl.path)
             out.push({
                          "icon": "folder_open",
@@ -496,7 +505,7 @@ Rectangle {
     height: body.implicitHeight + (listMode ? 22 : (compact ? 18 : 20))
             + (confirmStrip.visible ? confirmStrip.height + 10 : 0)
             + (expanded ? detailLoader.height + 14 + 4 : 0)
-    radius: expanded ? 18 : 14
+    radius: 14  // the same folded and open, and as history rows
     color: {
         if (selected && !listMode)
             return Theme.withAlpha(Theme.primary, 0.10)
@@ -685,7 +694,7 @@ Rectangle {
                 iconSize: 20
                 iconName: row.expanded ? "expand_less" : "more_vert"
                 iconColor: Theme.surfaceVariantText
-                tooltipText: row.expanded ? "Fold" : "More actions"
+                tooltipText: rowMenu.opened ? "" : (row.expanded ? "Fold" : "More actions")
                 onClicked: row.expanded ? row.toggleExpand() : rowMenu.toggle()
             }
         }

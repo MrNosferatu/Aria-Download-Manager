@@ -76,6 +76,32 @@ Singleton {
             post("/api/session/pause", null, "Session paused: transfers halted, downloads kept as they are")
     }
 
+    //: Its data is all on disk: finished, or a torrent that is sharing (a
+    //: seeding torrent reads as active, but there is nothing left to fetch).
+    function hasData(d) {
+        return !!d && !!d.path && d.fileExists !== false
+                && (d.status === "complete" || (d.status === "active" && !!d.seeder))
+    }
+
+    //: What Open opens: the file, or a torrent's own folder when it holds
+    //: several. qBittorrent reports that folder as the path already; aria2
+    //: reports the first file, inside <dir>/<torrent name>/.
+    function openTarget(d) {
+        const path = String((d && d.path) || "")
+        if (d && d.isTorrent && (d.numFiles || 0) > 1 && d.dir && d.name) {
+            const root = String(d.dir).replace(/\/+$/, "") + "/" + d.name
+            if (path.startsWith(root + "/"))
+                return root
+        }
+        return path
+    }
+
+    function openDownload(d) {
+        const target = openTarget(d)
+        if (target)
+            Quickshell.execDetached(["xdg-open", target])
+    }
+
     //: Pause all / Resume all for one kind: "all", "torrent" or "direct".
     function pauseKind(kind) {
         post("/api/global/pause-all?kind=" + kind, null,
