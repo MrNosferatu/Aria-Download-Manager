@@ -70,6 +70,10 @@ and a click hides it.
 waiting when nothing does — the same flip as the panel's header button, with
 Undo in the panel.
 
+**When the browser sends a download**, the icon drops through twice with a ripple
+behind it. With the panel closed that can lag by *Bar refresh while closed*;
+*Always stream* makes it immediate. It stays still when DMS animations are off.
+
 **Hide when idle** (off by default) takes the icon off the bar while nothing is
 running or waiting. It stays while offline, while aria2c is down, and while a
 finished download is unseen.

@@ -159,6 +159,9 @@ class Store:
         self.events: deque[dict] = deque(maxlen=max_events)
         self._subscribers: set[asyncio.Queue] = set()
         self._ids = itertools.count(1)
+        #: When the browser last handed over a download (0: not since start).
+        #: In every snapshot, so a bar that only polls can still animate on it.
+        self.captured_at = 0.0
 
     # ---- pub/sub ---------------------------------------------------------
     def subscribe(self) -> asyncio.Queue:

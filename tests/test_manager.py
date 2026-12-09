@@ -457,6 +457,13 @@ async def test_e2e(tmp_dir: Path) -> None:
             "dir": str(tmp_dir),
         })
         check("intake add succeeds", status == 200 and us["ok"] and us["count"] == 1)
+        captured = 0
+        for _ in range(40):
+            captured = (await get("/api/state"))[1].get("capturedAt", 0)
+            if captured:
+                break
+            await asyncio.sleep(0.05)
+        check("the snapshot says when the browser last sent one", captured > 0)
         got = fake.downloads[us["gids"][0]].options
         check("referer forwarded", got.get("referer") == "https://example.invalid/page")
         check("user-agent forwarded", got.get("user-agent") == "TestUA/1.0")

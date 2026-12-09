@@ -31,6 +31,9 @@ const DEFAULTS = {
   notify: true,
   // …and, separately, when something fails (on unless turned off).
   notifyErrors: true,
+  // Let "sent to the manager" become a system notification when no page can
+  // show it. Off: the toolbar icon's animation says it instead.
+  notifySystem: false,
   // In-page toasts (as well as the OS notifications the browser shows).
   pageToasts: true,
   // Skip files smaller than this (MiB). 0 disables the check.

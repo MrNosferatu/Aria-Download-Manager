@@ -2,7 +2,7 @@
 
 const $ = (id) => document.getElementById(id);
 const CHECKBOXES = ['enabled', 'intercept', 'capture', 'captureMagnets', 'altClick',
-  'paused', 'notify', 'notifyErrors', 'pageToasts', 'videoSniffer', 'askBeforeDownload'];
+  'paused', 'notify', 'notifyErrors', 'notifySystem', 'pageToasts', 'videoSniffer', 'askBeforeDownload'];
 const TEXTS = ['dir'];
 
 const MIB = 1024 * 1024;

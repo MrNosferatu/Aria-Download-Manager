@@ -62,7 +62,7 @@ Reviewers ask about each of these. Short answers:
 | `<all_urls>` | Downloads start from arbitrary sites, so the content script (click capture) and the cookie lookup cannot be restricted to a fixed list. |
 | `nativeMessaging` | The default way to reach the daemon. The browser starts the daemon's helper (`aria_download_manager`), which relays to the daemon's local Unix socket. Unlike a request to `127.0.0.1`, this cannot be intercepted or blocked by a VPN or proxy running inside the browser. |
 | `contextMenus` | The right-click entries. |
-| `notifications` | Reports "queued" / "failed" when no page is in focus to show a toast in. |
+| `notifications` | Reports a failure, or (opt-in) a queued download, when there is no page to show a toast in. |
 | `storage` | Settings only, stored locally. |
 | `alarms` | A 30-second tick that refreshes the toolbar badge count. |
 | `tabs` | Reads the active tab's URL for the popup's per-site switch, and delivers toasts to the tab an action came from. |

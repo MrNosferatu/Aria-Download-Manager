@@ -212,11 +212,29 @@ Singleton {
             unseenFinished = 0
     }
 
+    //: The browser handed over a download: the bar icon plays its animation.
+    //: Read off the snapshot rather than the event stream, which is closed
+    //: while only the bar is showing. The first snapshot only sets the mark.
+    signal captured
+    property real _lastCapturedAt: -1
+
+    function _noteCapture() {
+        // Missing before the manager has answered and while aria2c is down.
+        const at = snapshot?.capturedAt
+        if (at === undefined)
+            return
+        const fresh = _lastCapturedAt >= 0 && at > _lastCapturedAt
+        _lastCapturedAt = at
+        if (fresh)
+            captured()
+    }
+
     //: The last minute of total download speed, one sample per snapshot, for
     //: the stat strip's sparkline.
     property var speedHistory: []
 
     onSnapshotChanged: {
+        _noteCapture()
         const next = speedHistory.concat([downloadSpeed])
         speedHistory = next.length > 60 ? next.slice(next.length - 60) : next
         // A restart is over once a snapshot shows it done (see restarting).

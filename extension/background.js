@@ -62,6 +62,9 @@ async function report(settings, message, isError, tabId, action) {
       return;
     } catch { /* no content script in that tab — fall through */ }
   }
+  // A success is not worth a system notification unless asked for: the icon
+  // has already animated (pulseIcon).
+  if (!isError && !settings.notifySystem) return;
   notify(message, isError);
 }
 
@@ -229,6 +232,7 @@ async function downloadVideo(message, sender, tabId) {
     body.variant_id = message.variantId || undefined;
     if (settings.dir) body.dir = settings.dir;
     const out = await request('/api/media/download', body);
+    pulseIcon();
     const label = out.kind === 'stream'
       ? `Downloading ${out.job.name}`
       : 'Video added';
@@ -273,6 +277,7 @@ async function sendToManager(settings, item, tabId) {
   const url = item.url;
   const payload = await buildPayload(settings, item);
   await request('/api/intake/add', payload);
+  pulseIcon();
   await remember(payload.filename || url);
   return payload.filename || url;
 }
@@ -368,6 +373,7 @@ async function sendMany(urls, context, tabId) {
         source: hostOf(context.referer || group[0]) || 'extension',
       });
     }
+    pulseIcon();
     await remember(`${urls.length} links`);
     await report(settings, `Sent to Aria · ${urls.length} link${urls.length === 1 ? '' : 's'}`, false, tabId,
       { label: 'Open', kind: 'manager' });
@@ -651,7 +657,9 @@ async function openManager() {
 
 const ICON_SIZES = [16, 32];
 const ICON_COLORS = { busy: '#5b8def', held: '#8a8f98', error: '#e5534b', off: '#8a8f98' };
-const GLYPH = 'M5 20h14v-2H5v2zM19 9h-4V3H9v6H5l7 7 7-7z';
+const TRAY = 'M5 20h14v-2H5v2z';
+const ARROW = 'M19 9h-4V3H9v6H5l7 7 7-7z';
+const GLYPH = TRAY + ARROW;
 let iconDrawn = false;
 let lastIconKey = '';
 
@@ -686,8 +694,68 @@ function drawIcon(size, { color, progress, dim }) {
   return g.getImageData(0, 0, size, size);
 }
 
+/* A download was just sent: the arrow drops into the tray twice, white on a
+   solid disc so it catches the eye at 16px. Whatever look is asked for
+   meanwhile waits and is drawn when it ends. */
+const PULSE_DROPS = 2;
+const PULSE_DROP_MS = 600;
+const PULSE_FRAME_MS = 50;
+let pulsing = false;
+let wantedLook = null;
+
+//: `phase` runs 0..1 over one drop: in from above, rest, out through the tray.
+function drawPulse(size, phase) {
+  const canvas = new OffscreenCanvas(size, size);
+  const g = canvas.getContext('2d');
+  g.fillStyle = ICON_COLORS.busy;
+  g.beginPath();
+  g.arc(size / 2, size / 2, size / 2, 0, Math.PI * 2);
+  g.fill();
+  const box = size * 0.8;
+  g.translate((size - box) / 2, (size - box) / 2);
+  g.scale(box / 24, box / 24);
+  g.fillStyle = '#ffffff';
+  g.fill(new Path2D(TRAY));
+  // The arrow vanishes behind the tray rather than sliding over it.
+  g.beginPath();
+  g.rect(0, 0, 24, 17);
+  g.clip();
+  let shift = 0;
+  if (phase < 0.4) shift = -17 * (1 - phase / 0.4) ** 2;
+  else if (phase > 0.7) shift = 15 * ((phase - 0.7) / 0.3) ** 2;
+  g.translate(0, shift);
+  g.fill(new Path2D(ARROW));
+  return g.getImageData(0, 0, size, size);
+}
+
+async function pulseIcon() {
+  if (pulsing || typeof OffscreenCanvas !== 'function') return;
+  pulsing = true;
+  try {
+    // The badge would cover half of it.
+    await api.action.setBadgeText({ text: '' });
+    const started = Date.now();
+    for (;;) {
+      const at = (Date.now() - started) / PULSE_DROP_MS;
+      if (at >= PULSE_DROPS) break;
+      const imageData = {};
+      for (const size of ICON_SIZES) imageData[size] = drawPulse(size, at % 1);
+      await api.action.setIcon({ imageData });
+      await new Promise((resolve) => { setTimeout(resolve, PULSE_FRAME_MS); });
+    }
+  } catch { /* action API missing (very old builds) */ }
+  pulsing = false;
+  iconDrawn = true;
+  lastIconKey = '';
+  // Nothing asked for yet when the worker was only just woken by the download.
+  if (wantedLook) await setLook(...wantedLook);
+  else await refreshBadge();
+}
+
 //: look = null puts the extension's own icon back.
 async function setLook(look, badge, badgeColor) {
+  wantedLook = [look, badge, badgeColor];
+  if (pulsing) return;
   const key = JSON.stringify([look, badge, badgeColor]);
   if (key === lastIconKey) return;
   lastIconKey = key;
@@ -843,6 +911,7 @@ api.runtime.onMessage.addListener((message, sender, sendResponse) => {
         sendResponse({ ok: true });
         break;
       case 'dialogAdded':
+        pulseIcon();
         await remember(message.name || 'download');
         await refreshBadge();
         sendResponse({ ok: true });
@@ -898,6 +967,7 @@ api.runtime.onMessage.addListener((message, sender, sendResponse) => {
             paused: !!settings.paused,
             options: settings.dir ? { dir: settings.dir } : {},
           });
+          pulseIcon();
           await remember(message.filename || 'torrent');
           await refreshBadge();
           sendResponse({ ok: true });

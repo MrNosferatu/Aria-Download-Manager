@@ -28,6 +28,14 @@ probes as an error page with no qualities in it.
 Segmented streams need ffmpeg installed where the manager runs; a progressive
 `.mp4` does not. DRM-protected video (Widevine) cannot be downloaded by anything.
 
+## When a download is captured
+
+The toolbar icon plays a short animation (the arrow drops into the tray twice),
+and the DankBar icon does the same. A click captured on a page also gets a small
+message on that page. A download taken over from the browser has no page to show
+one on; it only becomes a system notification with *Use a system notification
+when the page can't show it* on (off by default). Failures have their own switch.
+
 ## Load it
 
 * **Firefox** — `about:debugging#/runtime/this-firefox` → *Load Temporary Add-on*

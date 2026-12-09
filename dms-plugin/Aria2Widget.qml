@@ -403,7 +403,16 @@ PluginComponent {
                 widget: root
             }
 
+            Connections {
+                target: root.svc
+                function onCaptured() {
+                    rowGlyph.pulse()
+                }
+            }
+
             BarGlyph {
+                id: rowGlyph
+
                 anchors.verticalCenter: parent.verticalCenter
                 iconName: root.barIcon
                 tint: root.barColor
@@ -469,7 +478,16 @@ PluginComponent {
                 return Fmt.speed(root.svc.downloadSpeed).split(" ")
             }
 
+            Connections {
+                target: root.svc
+                function onCaptured() {
+                    columnGlyph.pulse()
+                }
+            }
+
             BarGlyph {
+                id: columnGlyph
+
                 anchors.horizontalCenter: parent.horizontalCenter
                 iconName: root.barIcon
                 tint: root.barColor

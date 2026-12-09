@@ -18,10 +18,28 @@ Item {
 
     readonly property bool ringShown: progress >= 0
 
+    //: A download was just captured: the glyph drops through twice while a
+    //: ripple spreads behind it. Still when the shell's animations are off.
+    function pulse() {
+        if (Theme.currentAnimationBaseDuration > 0)
+            pulseAnim.restart()
+    }
+
     implicitWidth: size + (ringShown ? 6 : 0)
     implicitHeight: implicitWidth
     width: implicitWidth
     height: implicitHeight
+
+    Rectangle {
+        id: ripple
+
+        anchors.centerIn: parent
+        width: glyph.size
+        height: width
+        radius: width / 2
+        color: Theme.primary
+        opacity: 0
+    }
 
     Canvas {
         id: ring
@@ -62,12 +80,85 @@ Item {
     }
 
     DankIcon {
+        id: icon
+
+        //: 1 at rest; the animation fades it on the way out and back in.
+        property real shown: 1
+
         anchors.centerIn: parent
         name: glyph.iconName
         // Inside the ring the glyph shrinks so the pill keeps its thickness.
         size: glyph.ringShown ? Math.round(glyph.size * 0.62) : glyph.size
         color: glyph.tint
-        opacity: glyph.dim ? 0.6 : 1
+        opacity: (glyph.dim ? 0.6 : 1) * shown
+        transform: Translate {
+            id: drop
+        }
+    }
+
+    ParallelAnimation {
+        id: pulseAnim
+
+        SequentialAnimation {
+            loops: 2
+
+            ParallelAnimation {
+                NumberAnimation {
+                    target: drop
+                    property: "y"
+                    from: 0
+                    to: glyph.size * 0.6
+                    duration: 220
+                    easing.type: Easing.InQuad
+                }
+                NumberAnimation {
+                    target: icon
+                    property: "shown"
+                    from: 1
+                    to: 0
+                    duration: 220
+                }
+            }
+            ParallelAnimation {
+                NumberAnimation {
+                    target: drop
+                    property: "y"
+                    from: -glyph.size * 0.6
+                    to: 0
+                    duration: 380
+                    easing.type: Easing.OutBack
+                }
+                NumberAnimation {
+                    target: icon
+                    property: "shown"
+                    from: 0
+                    to: 1
+                    duration: 220
+                }
+            }
+        }
+
+        SequentialAnimation {
+            loops: 2
+
+            ParallelAnimation {
+                NumberAnimation {
+                    target: ripple
+                    property: "scale"
+                    from: 0.4
+                    to: 1.7
+                    duration: 600
+                    easing.type: Easing.OutCubic
+                }
+                NumberAnimation {
+                    target: ripple
+                    property: "opacity"
+                    from: 0.55
+                    to: 0
+                    duration: 600
+                }
+            }
+        }
     }
 
     Rectangle {

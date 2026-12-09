@@ -141,8 +141,14 @@
 <section class="card">
   <h2>Notifications</h2>
   <label class="setting" for="notify">
-    <span class="text"><span class="label">When a download is sent to Aria</span></span>
+    <span class="text"><span class="label">When a download is sent to Aria</span>
+      <span class="hint">A short message on the page. The toolbar icon animates either way.</span></span>
     <span class="switch"><input type="checkbox" id="notify"><span class="track"><span class="knob"></span></span></span>
+  </label>
+  <label class="setting" for="notifySystem">
+    <span class="text"><span class="label">Use a system notification when the page can't show it</span>
+      <span class="hint">Mostly downloads taken over from the browser. Needs the switch above; failures are not affected.</span></span>
+    <span class="switch"><input type="checkbox" id="notifySystem"><span class="track"><span class="knob"></span></span></span>
   </label>
   <label class="setting" for="notifyErrors">
     <span class="text"><span class="label">When something fails</span>

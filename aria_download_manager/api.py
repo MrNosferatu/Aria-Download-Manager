@@ -43,7 +43,7 @@ from .config import DEFAULT_STATE_DIR
 from . import routing as routing_mod
 from . import seeding
 
-VERSION = "1.1.0"
+VERSION = "1.1.1"
 
 # --------------------------------------------------------------------------
 # request models
@@ -434,6 +434,7 @@ def create_app(cfg: Config) -> FastAPI:
     session.bind(rpc, qb)
     poller.session = session
     poller.extras["session"] = session.public_state
+    poller.extras["capturedAt"] = lambda: store.captured_at
     poller.extras["qbittorrent"] = qb.public_state
     poller.observers.append(aria2_view(router.observe))
     poller.observers.append(aria2_view(download_only.observe))
@@ -913,6 +914,7 @@ def create_app(cfg: Config) -> FastAPI:
             if proxy := _media_proxy(req):
                 options["all-proxy"] = proxy
             gid = await rpc.add_uri([variant["url"]], clean_options(options), None)
+            store.captured_at = time.time()
             poller.poke()
             store.add_event("info", f"Queued {req.filename or variant['url']}", gids=[gid])
             return {"ok": True, "kind": "direct", "gids": [gid]}
@@ -928,6 +930,8 @@ def create_app(cfg: Config) -> FastAPI:
         if not name.lower().endswith((".mp4", ".mkv", ".webm", ".m4a")):
             name += ".mp4"
         job = media_jobs.start(variant, name, directory, _media_headers(req), proxy=_media_proxy(req))
+        store.captured_at = time.time()
+        poller.poke()
         return {"ok": True, "kind": "stream", "job": job.as_dict()}
 
     # ---- per-download ----------------------------------------------------
@@ -1892,6 +1896,7 @@ def create_app(cfg: Config) -> FastAPI:
                                          maybe_torrent=named_torrent, existing=existing)
         gids = qb_gids + [await rpc.add_uri([uri], vpn.route([uri], {**options, vpn_mod.CHOICE_KEY: net}), None)
                           for uri in rest]
+        store.captured_at = time.time()
         poller.poke()
         origin = req.source or "browser"
         store.add_event(
