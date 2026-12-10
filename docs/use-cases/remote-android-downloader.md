@@ -105,28 +105,44 @@ Each command gets an ack or an error shown on the row.
 
 ## Connection
 
-- **The phone listens; the desktop dials in.** The phone has more uptime, and the
-  manager keeps its rule of opening no listening port.
-- **Auto switch:** the manager tries the LAN first (address found by mDNS/Android NSD,
-  or the last known LAN address), then falls back to the remote address. It re-checks
-  the LAN on network change and switches back when it is reachable.
-- **Same keys on both links:** pairing identifies the phone, not the address, so a new
-  IP does not need re-pairing.
-- **File transfer back to the desktop only on the LAN.**
+- **On the LAN: the phone listens; the desktop dials in.** The phone has more uptime,
+  and the manager keeps its rule of opening no listening port.
+- **Remote: through a relay on the user's VPS.** Mobile networks block incoming
+  connections, so both sides dial **out** to the relay, which pairs them up. One small
+  service on the VPS; nothing to install on the phone or desktops (no Tailscale).
+- **The relay is blind:** traffic is end-to-end encrypted with the paired keys. Jobs
+  carry cookies, so the VPS must never see them. The relay only knows device ids.
+- **Auto switch:** the manager tries the LAN first (mDNS / Android NSD, or the last
+  known LAN address), else the relay. It re-checks the LAN on network change and moves
+  back when the phone is reachable. Jobs are unaffected; only the control channel
+  reconnects.
+- **Pairing identifies devices, not addresses:** a new IP needs no re-pairing.
+
+## Several desktops, one phone
+
+- Each desktop pairs with the phone on its own; the phone keeps a list and can revoke one.
+- Each job records the desktop that sent it.
+- The phone's limits (parallel downloads, global speed) are shared by all desktops.
+
+## Copy back to the desktop
+
+- **LAN only.** Over the relay it is queued and starts when both are on the same network.
+- **Automatic:** per-desktop setting *Copy finished files here* (optionally per site
+  rule); copies to the desktop that sent the job.
+- **On request:** *Copy to this computer* on any finished row.
+- Option: delete from the phone after a verified copy (checksum).
 
 ## Decisions
 
 | # | Question | Decision |
 |---|---|---|
-| 1 | Which side listens | Phone. |
+| 1 | Which side listens | Phone on the LAN; both dial out to a VPS relay remotely. |
 | 2 | LAN or internet | Both, LAN preferred, automatic switch. |
 | 3 | Agent | Fork of AB Download Manager (user's fork, not yet in their repos). |
-| 4 | Files back to desktop | Only over the same network. |
+| 4 | Files back to desktop | LAN only; automatic (setting) and on request. |
+| 5 | Topology | One phone, many desktops. |
 
 ## Open questions
 
-1. *"One phone with one to many"*: one phone serving several desktops, or one desktop
-   with several phones (but only one for now)?
-2. Remote link: mobile carriers usually block incoming connections, so the phone needs
-   an overlay VPN (Tailscale, ZeroTier, WireGuard) or a relay. Which?
-3. Copy back on LAN: automatic for every finished file, or only on request?
+1. With several desktops: does each desktop see and control **only the jobs it sent**,
+   or **all** jobs on the phone?
