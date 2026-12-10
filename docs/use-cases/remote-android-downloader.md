@@ -10,20 +10,21 @@ The desktop shows progress and controls it. The phone is a headless downloader.
 | **User** | Browses on the desktop, picks where a download goes. |
 | **Extension** | Captures the download (URL, cookies, headers, referrer, filename). Unchanged except a new target. |
 | **Manager** (desktop) | Owns the queue and the UI. Forwards remote jobs, mirrors their state. |
-| **Android agent** | Modified AB Download Manager. Runs as a foreground service, takes jobs, reports progress, obeys commands. No UI needed beyond pairing and a notification. |
+| **Android agent** | Fork of AB Download Manager (the user's existing fork). Runs as a foreground service, takes jobs, reports progress, obeys commands. No UI needed beyond pairing and a notification. |
 | **Origin server** | The site serving the file. |
 
 ## Preconditions
 
 - Phone is paired with the desktop (UC-1).
-- Both can reach each other (same LAN, or a VPN/overlay such as Tailscale).
+- The desktop can reach the phone: on the same LAN directly, or remotely (see *Connection*).
 - Agent's foreground service is running and exempt from battery optimisation.
 
 ## UC-1 Pair the phone
 
 1. User opens *Devices → Add Android device* in the extension/manager UI.
-2. Manager shows a QR code: address, port, one-time pairing code, desktop public key.
-3. User scans it with the agent.
+2. Agent shows a QR code: LAN address, remote address, port, one-time pairing code,
+   phone public key.
+3. User scans or pastes it into the desktop UI.
 4. Agent and manager exchange keys; manager stores the device (name, id, key).
 5. Device appears as a download target, shown online/offline.
 
@@ -49,6 +50,7 @@ The desktop shows progress and controls it. The phone is a headless downloader.
   plus a device badge.
 - Updates arrive as pushed events (≈1/s while active), not polling.
 - DankBar widget counts remote downloads in totals, or shows them separately (config).
+- Rows show the link in use: *LAN* or *Remote*.
 - If the phone goes offline, rows show *Device offline — last seen hh:mm*; they resume
   updating on reconnect (agent resends full state).
 
@@ -63,6 +65,7 @@ The desktop shows progress and controls it. The phone is a headless downloader.
 | Reorder queue / max parallel | Applied to agent queue. |
 | Retry with fresh link | User re-captures in the browser; manager sends new URL + cookies to the same job (resume from offset). |
 | Move to this computer | Cancel on phone, re-add locally (restarts unless server supports range). |
+| Copy to this computer | Pull the finished file from the phone. **LAN only**; on a remote link it is queued and starts when both are on the same network again. |
 
 Each command gets an ack or an error shown on the row.
 
@@ -77,7 +80,10 @@ Each command gets an ack or an error shown on the row.
 - **Phone on mobile data:** agent policy *Wi-Fi only* holds the job as *Waiting for Wi-Fi*.
 - **Android kills the service:** agent persists its queue; on restart it resumes and
   resyncs with the manager.
-- **Desktop offline:** agent keeps downloading; events are buffered and replayed.
+- **Desktop offline:** agent keeps downloading; events are buffered and replayed when
+  the desktop reconnects. This is why the phone is the always-on side.
+- **Network changes (LAN ↔ remote):** manager switches link; jobs are unaffected, only
+  the control channel reconnects.
 - **Torrents / magnets:** out of scope v1 (refuse phone target), unless the agent
   supports them.
 - **Streamed video (HLS/DASH via ffmpeg):** out of scope v1, or send the manifest URL if
@@ -97,12 +103,30 @@ Each command gets an ack or an error shown on the row.
   `job.done`, `job.error`, `cmd.pause|resume|cancel|remove|limit|reorder|refresh_url`,
   `device.status`, `device.sync`.
 
+## Connection
+
+- **The phone listens; the desktop dials in.** The phone has more uptime, and the
+  manager keeps its rule of opening no listening port.
+- **Auto switch:** the manager tries the LAN first (address found by mDNS/Android NSD,
+  or the last known LAN address), then falls back to the remote address. It re-checks
+  the LAN on network change and switches back when it is reachable.
+- **Same keys on both links:** pairing identifies the phone, not the address, so a new
+  IP does not need re-pairing.
+- **File transfer back to the desktop only on the LAN.**
+
+## Decisions
+
+| # | Question | Decision |
+|---|---|---|
+| 1 | Which side listens | Phone. |
+| 2 | LAN or internet | Both, LAN preferred, automatic switch. |
+| 3 | Agent | Fork of AB Download Manager (user's fork, not yet in their repos). |
+| 4 | Files back to desktop | Only over the same network. |
+
 ## Open questions
 
-1. The manager deliberately opens **no network port** today. Which side listens:
-   desktop (phone dials in) or phone (desktop dials in)? Either breaks that rule.
-2. Same LAN only, or across the internet (overlay VPN / relay)?
-3. Is the agent a fork of AB Download Manager's Android app, or a new app reusing its
-   download engine?
-4. Should finished files ever be pulled back to the desktop, or do they stay on the phone?
-5. One phone or several targets?
+1. *"One phone with one to many"*: one phone serving several desktops, or one desktop
+   with several phones (but only one for now)?
+2. Remote link: mobile carriers usually block incoming connections, so the phone needs
+   an overlay VPN (Tailscale, ZeroTier, WireGuard) or a relay. Which?
+3. Copy back on LAN: automatic for every finished file, or only on request?
