@@ -202,6 +202,15 @@ def expand(path_like: str | os.PathLike) -> Path:
     return Path(os.path.expandvars(str(path_like))).expanduser()
 
 
+#: The settings UIs' keys for qBittorrent's queue limits -> their name under
+#: "torrent:". Never aria2 options.
+TORRENT_QUEUE_KEYS = {
+    "torrent-max-active-downloads": "max_active_downloads",
+    "torrent-max-active-seeding": "max_active_seeding",
+    "torrent-max-active": "max_active",
+}
+
+
 class Config:
     """Mutable config backed by a YAML file.
 
@@ -265,10 +274,38 @@ class Config:
                 self.save()
             except OSError:
                 pass  # running on a read-only config is not fatal
+        self._move_queue_limits(options)
         if options.get("dir"):
             options["dir"] = str(expand(options["dir"]))
         # aria2 RPC and aria2c CLI both want plain strings.
         aria2["options"] = {k: stringify(v) for k, v in options.items() if v is not None}
+
+    def _move_queue_limits(self, options: dict) -> None:
+        """qBittorrent's queue limits saved among the aria2 options (by a
+        manager older than the settings UI) would stop aria2c from starting:
+        move them under "torrent:"."""
+        user_options = self._user.get("aria2", {}).get("options", {})
+        if not isinstance(user_options, dict):
+            user_options = {}
+        moved = {}
+        for key, name in TORRENT_QUEUE_KEYS.items():
+            options.pop(key, None)
+            if key in user_options:
+                moved[name] = user_options.pop(key)
+        if not moved:
+            return
+        for holder in (self.data, self._user):
+            if not isinstance(holder.get("torrent"), dict):
+                holder["torrent"] = {}
+            for name, value in moved.items():
+                try:
+                    holder["torrent"][name] = max(0, int(str(value).strip()))
+                except ValueError:
+                    pass
+        try:
+            self.save()
+        except OSError:
+            pass
 
     def _stored_secret(self) -> str:
         """Read (or create) the auto-generated RPC secret, mode 0600."""
