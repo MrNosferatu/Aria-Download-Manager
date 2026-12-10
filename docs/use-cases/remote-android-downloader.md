@@ -1,0 +1,108 @@
+# Use case: send browser downloads to an Android phone
+
+The desktop captures the download; the phone fetches the bytes and stores them.
+The desktop shows progress and controls it. The phone is a headless downloader.
+
+## Actors
+
+| Actor | Role |
+|---|---|
+| **User** | Browses on the desktop, picks where a download goes. |
+| **Extension** | Captures the download (URL, cookies, headers, referrer, filename). Unchanged except a new target. |
+| **Manager** (desktop) | Owns the queue and the UI. Forwards remote jobs, mirrors their state. |
+| **Android agent** | Modified AB Download Manager. Runs as a foreground service, takes jobs, reports progress, obeys commands. No UI needed beyond pairing and a notification. |
+| **Origin server** | The site serving the file. |
+
+## Preconditions
+
+- Phone is paired with the desktop (UC-1).
+- Both can reach each other (same LAN, or a VPN/overlay such as Tailscale).
+- Agent's foreground service is running and exempt from battery optimisation.
+
+## UC-1 Pair the phone
+
+1. User opens *Devices → Add Android device* in the extension/manager UI.
+2. Manager shows a QR code: address, port, one-time pairing code, desktop public key.
+3. User scans it with the agent.
+4. Agent and manager exchange keys; manager stores the device (name, id, key).
+5. Device appears as a download target, shown online/offline.
+
+**Exceptions:** code expired → regenerate; addresses unreachable → show which side failed.
+
+## UC-2 Send a captured download to the phone (main flow)
+
+1. User clicks a download link in the desktop browser.
+2. Extension captures it as today.
+3. The add dialog has a **Target** field: *This computer* (default) / *<Phone name>*.
+   A site rule can preselect the phone (as rules already pick VPN per site).
+4. User picks the phone and confirms (folder = a phone folder chosen from the agent's list).
+5. Manager sends the job to the agent: URL(s), cookies, headers, referrer, user agent,
+   filename, split/connections, speed limit, checksum if known.
+6. Agent replies *accepted* with its own job id; manager adds a **remote row** to the queue.
+7. Agent downloads, streaming progress events to the manager.
+8. On completion, agent reports path, size, checksum; manager moves the row to history,
+   tagged with the device.
+
+## UC-3 Monitor progress from the desktop
+
+- Remote rows look like local ones: name, size, done, speed, ETA, connections, status,
+  plus a device badge.
+- Updates arrive as pushed events (≈1/s while active), not polling.
+- DankBar widget counts remote downloads in totals, or shows them separately (config).
+- If the phone goes offline, rows show *Device offline — last seen hh:mm*; they resume
+  updating on reconnect (agent resends full state).
+
+## UC-4 Manage downloads from the desktop
+
+| Desktop action | Agent effect |
+|---|---|
+| Pause / resume | Pause / resume the job. |
+| Cancel | Stop; optionally delete partial file. |
+| Remove from list | Remove from agent queue; file kept. |
+| Change speed limit (per job / global for device) | Applied live. |
+| Reorder queue / max parallel | Applied to agent queue. |
+| Retry with fresh link | User re-captures in the browser; manager sends new URL + cookies to the same job (resume from offset). |
+| Move to this computer | Cancel on phone, re-add locally (restarts unless server supports range). |
+
+Each command gets an ack or an error shown on the row.
+
+## Alternate / exception flows
+
+- **Login-protected or signed URLs:** cookies are forwarded, but some sites bind the
+  session or token to the IP. Phone on another network → 403. Agent reports the HTTP
+  status; row offers *Retry with fresh link* or *Download here instead*.
+- **Link expires mid-download:** same as above; resume with refreshed URL.
+- **Phone storage full / folder not writable:** agent rejects at accept time (it knows
+  free space and size from a HEAD) or fails with a clear error.
+- **Phone on mobile data:** agent policy *Wi-Fi only* holds the job as *Waiting for Wi-Fi*.
+- **Android kills the service:** agent persists its queue; on restart it resumes and
+  resyncs with the manager.
+- **Desktop offline:** agent keeps downloading; events are buffered and replayed.
+- **Torrents / magnets:** out of scope v1 (refuse phone target), unless the agent
+  supports them.
+- **Streamed video (HLS/DASH via ffmpeg):** out of scope v1, or send the manifest URL if
+  the agent can handle it.
+- **Downloads VPN (wireproxy):** does not apply on the phone; warn when a site rule says
+  VPN and the target is the phone.
+
+## What this needs to build
+
+- **Manager:** device registry, remote job store, a network channel to the agent,
+  remote rows in the existing queue/history API, target field in add requests.
+- **Extension:** target picker in the add dialog, device badge, site rule "send to device".
+- **Agent (AB DM fork):** job intake API, event stream, command handling, pairing,
+  foreground service, persisted queue.
+- **Protocol:** one authenticated, encrypted channel (e.g. WebSocket over TLS with the
+  paired keys). Messages: `job.add`, `job.accepted`, `job.progress`, `job.state`,
+  `job.done`, `job.error`, `cmd.pause|resume|cancel|remove|limit|reorder|refresh_url`,
+  `device.status`, `device.sync`.
+
+## Open questions
+
+1. The manager deliberately opens **no network port** today. Which side listens:
+   desktop (phone dials in) or phone (desktop dials in)? Either breaks that rule.
+2. Same LAN only, or across the internet (overlay VPN / relay)?
+3. Is the agent a fork of AB Download Manager's Android app, or a new app reusing its
+   download engine?
+4. Should finished files ever be pulled back to the desktop, or do they stay on the phone?
+5. One phone or several targets?
