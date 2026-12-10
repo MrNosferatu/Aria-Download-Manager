@@ -1,0 +1,256 @@
+"""End to end against the real Android agent (the AB Download Manager fork) in an emulator.
+
+Started by tests/android/run.sh, which installs the app and pairs it through its UI.
+The manager (in-process, as tests/test_remote.py runs it), a relay and a web server
+run on this machine; the app reaches them at 10.0.2.2, the manager reaches the app's
+LAN server through `adb forward`. RELAY_URL (as the emulator sees it) and
+RELAY_TOKEN use another relay, e.g. the deployed one through an SSH tunnel.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+import yaml
+from aiohttp import web
+
+ROOT = Path(__file__).resolve().parent.parent.parent
+sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT / "relay"))
+os.environ["XDG_DATA_HOME"] = tempfile.mkdtemp(prefix="adm-e2e-data-")
+
+from aria_download_manager.api import create_app  # noqa: E402
+from aria_download_manager.config import DEFAULTS, Config  # noqa: E402
+
+DEFAULTS["torrent"]["engine"] = "aria2"
+import adm_relay  # noqa: E402
+from tests.fake_aria2 import serve  # noqa: E402
+from tests.harness import IPCSession, ManagerRunner, check, free_port, summary, wait_for  # noqa: E402
+
+ADB = os.path.expanduser("~/Android/Sdk/platform-tools/adb")
+PKG = "com.abdownloadmanager.debug"
+WORK = Path(os.environ.get("E2E_DIR", "/tmp/adm-android-e2e"))
+RELAY_PORT = int(os.environ.get("RELAY_PORT", "17340"))
+WEB_PORT = int(os.environ.get("WEB_PORT", "17341"))
+LAN_FWD = int(os.environ.get("LAN_FWD", "17339"))
+RELAY_URL = os.environ.get("RELAY_URL", "")  # e.g. wss://adm.example.org/adm/relay: use that one instead
+
+
+def adb(*args: str) -> str:
+    return subprocess.run([ADB, *args], capture_output=True, text=True, timeout=60).stdout
+
+
+async def wait_file(path: Path, timeout: float = 600) -> str:
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        if path.exists() and path.read_text().strip():
+            return path.read_text().strip()
+        await asyncio.sleep(0.5)
+    raise TimeoutError(path)
+
+
+async def web_server(files: dict[str, bytes]) -> web.AppRunner:
+    async def handle(request: web.Request):
+        name = request.match_info["name"]
+        if name not in files:
+            raise web.HTTPNotFound()
+        if name.startswith("private") and request.headers.get("Cookie") != "session=ok":
+            raise web.HTTPForbidden()
+        data = files[name]
+        start = 0
+        if rng := request.headers.get("Range"):
+            start = int(rng.split("=")[1].split("-")[0])
+        resp = web.StreamResponse(status=206 if start else 200)
+        resp.content_length = len(data) - start
+        resp.headers["Accept-Ranges"] = "bytes"
+        if start:
+            resp.headers["Content-Range"] = f"bytes {start}-{len(data) - 1}/{len(data)}"
+        await resp.prepare(request)
+        delay = float(os.environ.get("WEB_DELAY", "0.25"))
+        for i in range(start, len(data), 64 * 1024):
+            await resp.write(data[i:i + 64 * 1024])
+            if delay and name.startswith("slow"):
+                await asyncio.sleep(delay)
+        await resp.write_eof()
+        return resp
+
+    app = web.Application()
+    app.router.add_get("/f/{name}", handle)
+    runner = web.AppRunner(app)
+    await runner.setup()
+    await web.TCPSite(runner, "0.0.0.0", WEB_PORT).start()
+    return runner
+
+
+async def main_async() -> None:
+    WORK.mkdir(parents=True, exist_ok=True)
+    for f in WORK.glob("*.flag"):
+        f.unlink()
+    tmp = Path(tempfile.mkdtemp(prefix="adm-e2e-"))
+    files = {"small.bin": os.urandom(300_000), "private.bin": os.urandom(120_000),
+             "slow.bin": os.urandom(4_000_000), "offline.bin": os.urandom(90_000)}
+    web_runner = await web_server(files)
+    base = f"http://10.0.2.2:{WEB_PORT}/f"
+
+    relay_runner = None
+    if not RELAY_URL:
+        relay_app = adm_relay.create_app(str(tmp / "relay.db"))
+        relay_runner = web.AppRunner(relay_app)
+        await relay_runner.setup()
+        await web.TCPSite(relay_runner, "0.0.0.0", RELAY_PORT).start()
+    (WORK / "relay_phone.txt").write_text(RELAY_URL or f"ws://10.0.2.2:{RELAY_PORT}{adm_relay.PATH}")
+
+    rpc_port = free_port()
+    httpd, _fake = serve(rpc_port, secret="s")
+    config_path = tmp / "config.yaml"
+    config_path.write_text(yaml.safe_dump({
+        "server": {"socket": str(tmp / "manager.sock")},
+        "poll_interval": 0.25,
+        "aria2": {"managed": False, "rpc": {"host": "127.0.0.1", "port": rpc_port, "secret": "s"},
+                  "options": {"dir": str(tmp / "downloads")}},
+        "history": {"enabled": False},
+        "rules_enabled": False,
+        "remote": {"copy_dir": str(tmp / "copies"), "auto_copy": True},
+    }))
+    cfg = Config(config_path)
+    app = create_app(cfg)
+    runner = ManagerRunner(app)
+    task = asyncio.create_task(runner.serve())
+    try:
+        async with IPCSession(cfg.get("server.socket")) as ipc:
+            async def call(method, path, body=None, timeout=150):
+                res = await ipc.call(method, path, body, timeout=timeout)
+                return res.status, await res.json()
+
+            def snap():
+                return app.state.store.snapshot
+
+            def row(gid):
+                return next((d for d in snap().get("downloads", []) if d["gid"] == gid), None)
+
+            def device():
+                devices = (snap().get("remote") or {}).get("devices") or []
+                return devices[0] if devices else {}
+
+            check("manager came up", await wait_for(lambda: runner.started, 30))
+            (WORK / "ready.flag").write_text("1")
+            print("waiting for the pairing link in", WORK / "link.txt", flush=True)
+            link = await wait_file(WORK / "link.txt")
+            # 10.0.2.2 is this machine as the emulator sees it; here it is localhost.
+            link = link.replace("10.0.2.2", "127.0.0.1")
+            print("pairing (accept on the phone)…", flush=True)
+            (WORK / "pairing.flag").write_text("1")
+            status, body = await call("POST", "/api/remote/pair", {"link": link})
+            check("paired with the phone", status == 200 and body.get("device", {}).get("paired"), str(body))
+            check("the phone shows on the LAN",
+                  await wait_for(lambda: device().get("link") == "lan", 30), str(device()))
+
+            # ---- a download with cookies -------------------------------------------------
+            status, body = await call("POST", "/api/intake/add", {
+                "url": f"{base}/private.bin", "target": "phone", "filename": "private.bin",
+                "cookie": "session=ok", "referer": "http://example.org/"})
+            check("sent to the phone", status == 200 and str((body.get("gids") or [""])[0]).startswith("rm-"), str(body))
+            gid = (body.get("gids") or [None])[0]
+            check("finished on the phone", await wait_for(lambda: (row(gid) or {}).get("status") == "complete", 90),
+                  str(row(gid)))
+            r = row(gid) or {}
+            copied = (r.get("remote") or {}).get("copied")
+            check("copied back over the LAN", await wait_for(
+                lambda: bool(((row(gid) or {}).get("remote") or {}).get("copied")), 60), str(row(gid)))
+            path = ((row(gid) or {}).get("remote") or {}).get("path") or ""
+            got = next((tmp / "copies").glob("private*"), None)
+            check("the copy matches the original", got is not None and got.read_bytes() == files["private.bin"],
+                  str(got))
+
+            # ---- refused without the cookie -----------------------------------------------
+            status, body = await call("POST", "/api/intake/add", {
+                "url": f"{base}/private.bin", "target": "phone", "filename": "nocookie.bin"})
+            gid2 = (body.get("gids") or [None])[0]
+            check("a refused download shows the error", await wait_for(
+                lambda: (row(gid2) or {}).get("status") == "error", 90), str(row(gid2)))
+            check("…as http_403", (row(gid2) or {}).get("errorCode") == "http_403", str(row(gid2)))
+            status, body = await call("DELETE", f"/api/download/{gid2}")
+            check("removing it", status == 200, str(body))
+            check("…goes from the list", await wait_for(lambda: row(gid2) is None, 30))
+
+            # ---- pause / resume of a slow one --------------------------------------------
+            status, body = await call("POST", "/api/intake/add", {
+                "url": f"{base}/slow.bin", "target": "phone", "filename": "slow.bin"})
+            gid3 = (body.get("gids") or [None])[0]
+            check("slow one runs", await wait_for(lambda: (row(gid3) or {}).get("status") == "active", 60),
+                  str(row(gid3)))
+            check("progress arrives", await wait_for(lambda: ((row(gid3) or {}).get("completed") or 0) > 0, 30),
+                  str(row(gid3)))
+            status, body = await call("POST", f"/api/download/{gid3}/pause")
+            check("pause", status == 200, str(body))
+            check("…paused on the phone", await wait_for(lambda: (row(gid3) or {}).get("status") == "paused", 30),
+                  str(row(gid3)))
+            status, body = await call("POST", f"/api/download/{gid3}/resume")
+            check("resume", status == 200, str(body))
+            check("…finishes", await wait_for(lambda: (row(gid3) or {}).get("status") == "complete", 180),
+                  str(row(gid3)))
+            got = None
+            if await wait_for(lambda: bool(((row(gid3) or {}).get("remote") or {}).get("copied")), 90):
+                got = next((tmp / "copies").glob("slow*"), None)
+            check("resumed file copied back intact", got is not None and got.read_bytes() == files["slow.bin"],
+                  str(row(gid3)))
+
+            # ---- the phone away from the network: through the relay only -----------------
+            (WORK / "lan_off.flag").write_text("1")
+            print("cutting the LAN (adb forward removed)", flush=True)
+            # Removing the forward keeps open sockets: restarting adb closes them.
+            adb("kill-server")
+            adb("start-server")
+            check("falls back to the relay", await wait_for(lambda: device().get("link") == "relay", 90),
+                  str(device()))
+            status, body = await call("POST", "/api/intake/add", {
+                "url": f"{base}/offline.bin", "target": "phone", "filename": "relayed.bin"})
+            gid4 = (body.get("gids") or [None])[0]
+            check("a download through the relay finishes",
+                  await wait_for(lambda: (row(gid4) or {}).get("status") == "complete", 90), str(row(gid4)))
+            check("…not copied off the LAN", not ((row(gid4) or {}).get("remote") or {}).get("copied"))
+
+            # ---- phone off: held on the relay ---------------------------------------------
+            print("phone off: killing the app", flush=True)
+            adb("shell", "am", "force-stop", PKG)
+            check("the phone goes away", await wait_for(lambda: device().get("link") in ("mailbox", "offline"), 120),
+                  str(device()))
+            status, body = await call("POST", "/api/intake/add", {
+                "url": f"{base}/small.bin", "target": "phone", "filename": "held.bin"})
+            gid5 = (body.get("gids") or [None])[0]
+            await asyncio.sleep(3)
+            check("held while the phone is off", (row(gid5) or {}).get("status") == "waiting", str(row(gid5)))
+            print("phone on again", flush=True)
+            adb("shell", "monkey", "-p", PKG, "-c", "android.intent.category.LAUNCHER", "1")
+            adb("forward", f"tcp:{LAN_FWD}", "tcp:7339")
+            check("delivered and finished once the phone is back",
+                  await wait_for(lambda: (row(gid5) or {}).get("status") == "complete", 180), str(row(gid5)))
+            check("back on the LAN", await wait_for(lambda: device().get("link") == "lan", 90), str(device()))
+            check("held one copied back", await wait_for(
+                lambda: bool(((row(gid5) or {}).get("remote") or {}).get("copied")), 90), str(row(gid5)))
+
+            # ---- unpair from the computer --------------------------------------------------
+            dev_id = device().get("id")
+            status, body = await call("DELETE", f"/api/remote/device/{dev_id}")
+            check("unpairing", status == 200, str(body))
+            (WORK / "done.flag").write_text("1")
+    finally:
+        runner.stop()
+        task.cancel()
+        await web_runner.cleanup()
+        if relay_runner:
+            await relay_runner.cleanup()
+        httpd.shutdown()
+    summary()
+
+
+if __name__ == "__main__":
+    asyncio.run(main_async())

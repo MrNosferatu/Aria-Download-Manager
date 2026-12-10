@@ -80,8 +80,9 @@ ephemeral). The sender resends unacked messages on reconnect.
 
 - Agent listens on TCP **7339** (configurable), path `/adm`, plain `ws://`
   (payloads are already encrypted).
-- Discovery: agent advertises mDNS / NSD service `_adm-agent._tcp` with TXT
-  `id=<device id>`. Manager also tries the last known LAN address.
+- Discovery: the manager uses the address from the pairing link, then the `lan`
+  the agent sends in every `hello` (the agent sends one when its network changes).
+  (mDNS `_adm-agent._tcp` is reserved for later.)
 - Frames are the relay's: `{"t":"env","env":{...}}`, so both links share one code path.
 - After the socket opens the manager sends `hello`, resends what is unacked, and
   `sync.request`; the agent answers `hello` (with its current `lan` address) and
@@ -148,7 +149,7 @@ adm-pair:1?id=<id>&pk=<ed25519 pk b64url>&lan=<ip:port>&relay=<wss url>&code=<6 
 
 | Type | Dir | Body |
 |---|---|---|
-| `pair.request` | M→A | `{pk, name, code}`; encrypted to the agent's pk from the QR. |
+| `pair.request` | M→A | `{pk, name, code}`; encrypted to the agent's pk from the QR. Resent unchanged (same id and seq) on every connection until answered. |
 | `pair.accept` | A→M | `{name}`, after the user confirms on the phone. |
 | `pair.reject` | A→M | `{reason}` |
 | `pair.revoke` | both | `{}`; the receiver forgets the sender. |

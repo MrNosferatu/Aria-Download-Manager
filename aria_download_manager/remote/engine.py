@@ -98,6 +98,9 @@ class Device:
     link: Link | None = None
     pair_code: str = ""
     pair_waiter: asyncio.Future | None = None
+    #: The pairing request, resent as is on every connection until answered:
+    #: a new one would take a new seq the phone may never see in order.
+    pair_env: dict | None = None
     error: str = ""
 
 
@@ -252,13 +255,11 @@ class RemoteEngine:
                 "features": ["jobs", "copy"]}
 
     async def _send_pair_request(self, dev: Device) -> None:
-        for env in list(dev.channel.unacked.values()):
-            if env.get("pk"):  # the request already made: send that same one again
-                await dev.link.send(env)
-                return
-        await self._send(dev, "pair.request",
-                         {"pk": b64(self.me.pk), "name": socket.gethostname(), "code": dev.pair_code},
-                         with_pk=True)
+        if dev.pair_env is None:
+            dev.pair_env = dev.channel.send(
+                "pair.request", {"pk": b64(self.me.pk), "name": socket.gethostname(), "code": dev.pair_code},
+                with_pk=True)
+        await dev.link.send(dev.pair_env)
 
     # ---- receiving --------------------------------------------------------------------
     async def _on_env(self, dev: Device, env: dict, via: str) -> None:
@@ -283,6 +284,7 @@ class RemoteEngine:
             dev.paired = True
             dev.paired_at = time.time()
             dev.pair_code = ""
+            dev.pair_env = None
             dev.name = body.get("name") or dev.name
             if dev.pair_waiter and not dev.pair_waiter.done():
                 dev.pair_waiter.set_result(True)
