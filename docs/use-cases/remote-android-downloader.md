@@ -140,7 +140,12 @@ HTTP error and the row offers *Retry with fresh link* (re-capture in the browser
 ## Several desktops, one phone
 
 - Each desktop pairs with the phone on its own; the phone keeps a list and can revoke one.
-- Each job records the desktop that sent it.
+- Each job records the desktop that sent it (shown on the row).
+- **Every desktop sees and controls every job** on the phone.
+- The phone is the source of truth: it applies commands in the order received and
+  broadcasts the new state to all desktops (directly, or via their relay mailbox).
+  Two desktops acting at once → last command wins; both see the result.
+- *Retry with fresh link* works from any desktop (re-capture there).
 - The phone's limits (parallel downloads, global speed) are shared by all desktops.
 
 ## Copy back to the desktop
@@ -148,7 +153,8 @@ HTTP error and the row offers *Retry with fresh link* (re-capture in the browser
 - **LAN only.** Over the relay it is queued and starts when both are on the same network.
 - **Automatic:** per-desktop setting *Copy finished files here* (optionally per site
   rule); copies to the desktop that sent the job.
-- **On request:** *Copy to this computer* on any finished row.
+- **On request:** *Copy to this computer* on any finished row, from any desktop.
+- *Delete from phone after copy* waits until every desktop with automatic copy on has it.
 - Option: delete from the phone after a verified copy (checksum).
 
 ## Decisions
@@ -161,8 +167,4 @@ HTTP error and the row offers *Retry with fresh link* (re-capture in the browser
 | 4 | Files back to desktop | LAN only; automatic (setting) and on request. |
 | 5 | Topology | One phone, many desktops. |
 | 6 | Phone offline at capture | Store-and-forward via encrypted VPS mailbox; no need for both online at once. |
-
-## Open questions
-
-1. With several desktops: does each desktop see and control **only the jobs it sent**,
-   or **all** jobs on the phone?
+| 7 | Visibility | Every desktop sees and controls every job. |
