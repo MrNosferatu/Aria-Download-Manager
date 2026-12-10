@@ -178,12 +178,71 @@ Item {
                                                       "Config folder", "Sites that use the VPN", "tunnel", "proxy"].concat(vpnSites))
     readonly property bool procCardFound: cardMatches(["aria2c process", "Restart aria2c", "pid", "version", "RPC"])
     readonly property bool logCardFound: cardMatches(["Event log", "errors", "log"])
+    readonly property bool phoneCardFound: cardMatches(["Phone", "Pair", "Send downloads to", "Android", "relay",
+                                                        "Copy finished downloads here", "Copy into", "Folder on the phone"])
+
+    // ---- the phone (remote/): the manager's own settings, saved as changed,
+    // the same ones the extension's Settings → Phone shows.
+    property var phoneInfo: ({})
+    property var phoneSet: ({})
+    property bool phonePairing: false
+    property string phonePairStatus: ""
+    readonly property var phonesPaired: (phoneInfo.devices || []).filter(d => d.paired)
+
+    function loadPhone() {
+        if (!service)
+            return
+        service.get("/api/remote", (data, error) => { if (!error && data) tab.phoneInfo = data })
+        service.get("/api/remote/settings", (data, error) => { if (!error && data) tab.phoneSet = data })
+    }
+
+    function savePhone(body) {
+        service.post("/api/remote/settings", body, "Saved", data => { if (data) tab.phoneSet = data })
+    }
+
+    function phoneState(d) {
+        const words = {"lan": "Same network", "relay": "Through the relay", "mailbox": "Offline · the relay holds what is sent"}
+        if (!d.paired)
+            return "Waiting to be paired"
+        const ago = s => {
+            const m = Math.round((Date.now() / 1000 - s) / 60)
+            return m < 1 ? "just now" : m < 60 ? m + " min ago" : Math.round(m / 60) + " h ago"
+        }
+        return (words[d.link] || d.link || "Offline") + (d.lastSeen ? " · last seen " + ago(d.lastSeen) : "")
+               + " · " + d.jobs + " download" + (d.jobs === 1 ? "" : "s") + (d.error ? " · " + d.error : "")
+    }
+
+    function pairPhone(link) {
+        link = (link || "").trim()
+        if (!link) {
+            phonePairStatus = "Paste the link the phone shows"
+            return
+        }
+        phonePairing = true
+        phonePairStatus = "Waiting for the phone to confirm… (up to two minutes)"
+        service.request("POST", "/api/remote/pair", {"link": link}, (data, error) => {
+            tab.phonePairing = false
+            tab.phonePairStatus = error ? String(error) : ""
+            if (!error) {
+                phoneLinkField.text = ""
+                service.notice("Paired with " + ((data && data.device && data.device.name) || "the phone"))
+            }
+            tab.loadPhone()
+        })
+    }
+
+    Timer {
+        interval: 10000
+        repeat: true
+        running: tab.visible
+        onTriggered: tab.loadPhone()
+    }
 
     //: Every match shown, for the search field's "N found".
     readonly property int searchHits: {
         if (!search)
             return 0
-        let n = [folderCardFound, routingEnabled && routingCardFound, vpnCardFound].filter(f => f).length
+        let n = [folderCardFound, routingEnabled && routingCardFound, vpnCardFound, phoneCardFound].filter(f => f).length
         if (!advanced)
             return n + hits(simpleOptions)
         for (const g of groups)
@@ -265,6 +324,7 @@ Item {
         if (routingEnabled)
             out.push(["Where each type goes", routingCard])
         out.push(["VPN for downloads", vpnCard])
+        out.push(["Phone", phoneCard])
         if (advanced) {
             for (let i = 0; i < groups.length; i++)
                 out.push([groups[i].title, "group:" + i])
@@ -401,6 +461,7 @@ Item {
         service.loadRouting()
         seedRouting()
         seedVpn()
+        loadPhone()
         if (service.requestedLog)
             revealLog()
     }
@@ -1380,6 +1441,286 @@ Item {
                         text: "Only downloads set to use the VPN go through it; torrents and the rest of your system are unaffected. If the tunnel goes down, those downloads stop instead of falling back to your normal connection."
                         font.pixelSize: Theme.fontSizeSmall - 1
                         color: Theme.surfaceVariantText
+                    }
+                }
+            }
+
+            // ---- the phone -----------------------------------------------------
+            Card {
+                id: phoneCard
+
+                width: content.width
+                visible: tab.phoneCardFound
+                padding: 14
+
+                Column {
+                    width: parent.width
+                    spacing: 10
+                    bottomPadding: 4
+
+                    StyledText {
+                        text: "Phone"
+                        font.pixelSize: Theme.fontSizeMedium
+                        font.weight: Font.DemiBold
+                        color: Theme.surfaceText
+                    }
+
+                    StyledText {
+                        width: parent.width
+                        wrapMode: Text.WordWrap
+                        text: "A phone running the Android downloader fetches downloads with the browser's cookies, on the same network or through your relay; you follow and control them here."
+                        font.pixelSize: Theme.fontSizeSmall
+                        color: Theme.surfaceVariantText
+                    }
+
+                    Repeater {
+                        model: tab.phoneInfo.devices || []
+
+                        Item {
+                            id: phoneRow
+
+                            required property var modelData
+
+                            width: parent.width
+                            height: 44
+
+                            DankIcon {
+                                id: phoneIcon
+
+                                anchors.left: parent.left
+                                anchors.verticalCenter: parent.verticalCenter
+                                name: "smartphone"
+                                size: 20
+                                color: phoneRow.modelData.link && phoneRow.modelData.link !== "mailbox" ? Theme.primary : Theme.surfaceVariantText
+                            }
+
+                            Column {
+                                anchors.left: phoneIcon.right
+                                anchors.leftMargin: 10
+                                anchors.right: unpairButton.left
+                                anchors.rightMargin: 8
+                                anchors.verticalCenter: parent.verticalCenter
+
+                                StyledText {
+                                    text: phoneRow.modelData.name || phoneRow.modelData.id
+                                    font.pixelSize: Theme.fontSizeSmall + 1
+                                    font.weight: Font.DemiBold
+                                    color: Theme.surfaceText
+                                }
+
+                                StyledText {
+                                    width: parent.width
+                                    elide: Text.ElideRight
+                                    text: tab.phoneState(phoneRow.modelData)
+                                    font.pixelSize: Theme.fontSizeSmall - 1
+                                    color: Theme.surfaceVariantText
+                                }
+                            }
+
+                            PillButton {
+                                id: unpairButton
+
+                                anchors.right: parent.right
+                                anchors.verticalCenter: parent.verticalCenter
+                                visible: phoneRow.modelData.paired
+                                size: 30
+                                kind: "transparent"
+                                text: "Unpair"
+                                onClicked: service.del("/api/remote/device/" + phoneRow.modelData.id, "Unpaired · its downloads stay on the phone", () => tab.loadPhone())
+                            }
+                        }
+                    }
+
+                    StyledText {
+                        visible: !(tab.phoneInfo.devices || []).length
+                        text: "No phone yet. On the phone: Settings → Computers → Pair, then paste its link below."
+                        font.pixelSize: Theme.fontSizeSmall
+                        color: Theme.surfaceVariantText
+                    }
+
+                    Item {
+                        width: parent.width
+                        height: 38
+
+                        FillField {
+                            id: phoneLinkField
+
+                            anchors.left: parent.left
+                            anchors.right: pairButton.left
+                            anchors.rightMargin: 8
+                            anchors.verticalCenter: parent.verticalCenter
+                            placeholderText: "Pairing link from the phone (adm-pair:1?…)"
+                            mono: true
+                            onAccepted: tab.pairPhone(text)
+                        }
+
+                        PillButton {
+                            id: pairButton
+
+                            anchors.right: parent.right
+                            anchors.verticalCenter: parent.verticalCenter
+                            size: 36
+                            text: "Pair"
+                            busy: tab.phonePairing
+                            enabled: !tab.phonePairing
+                            onClicked: tab.pairPhone(phoneLinkField.text)
+                        }
+                    }
+
+                    StyledText {
+                        width: parent.width
+                        visible: tab.phonePairStatus !== ""
+                        wrapMode: Text.WordWrap
+                        text: tab.phonePairStatus
+                        font.pixelSize: Theme.fontSizeSmall
+                        color: Theme.surfaceVariantText
+                    }
+
+                    //: Where every download goes unless the dialog chooses.
+                    Item {
+                        width: parent.width
+                        height: 40
+                        visible: tab.phonesPaired.length > 0 || !!tab.phoneSet.send_to
+
+                        Column {
+                            anchors.left: parent.left
+                            anchors.right: sendToButton.left
+                            anchors.rightMargin: 8
+                            anchors.verticalCenter: parent.verticalCenter
+
+                            StyledText {
+                                text: "Send downloads to"
+                                font.pixelSize: Theme.fontSizeSmall + 1
+                                color: Theme.surfaceText
+                            }
+
+                            StyledText {
+                                width: parent.width
+                                wrapMode: Text.WordWrap
+                                text: "Every download, from the browser (dialog or not), this widget or the manager page"
+                                font.pixelSize: Theme.fontSizeSmall - 1
+                                color: Theme.surfaceVariantText
+                            }
+                        }
+
+                        PillButton {
+                            id: sendToButton
+
+                            readonly property var choices: [{"id": "", "name": "This computer"}].concat(
+                                                                tab.phonesPaired.map(d => ({"id": d.id, "name": d.name || d.id})))
+                            readonly property string current: tab.phoneSet.send_to || ""
+
+                            anchors.right: parent.right
+                            anchors.verticalCenter: parent.verticalCenter
+                            size: 34
+                            kind: "outlined"
+                            icon: current ? "smartphone" : "computer"
+                            text: {
+                                const c = choices.find(x => x.id === current)
+                                return c ? c.name : (current === "phone" ? "The phone" : "A phone no longer paired")
+                            }
+                            onClicked: sendToMenu.toggle()
+
+                            MenuPopup {
+                                id: sendToMenu
+
+                                alignEnd: true
+                                menuWidth: 240
+                                entries: sendToButton.choices.map(c => ({
+                                                                            "icon": c.id ? "smartphone" : "computer",
+                                                                            "text": c.name,
+                                                                            "checked": c.id === sendToButton.current
+                                                                        }))
+                                onTriggered: index => tab.savePhone({"send_to": sendToButton.choices[index].id})
+                            }
+                        }
+                    }
+
+                    Item {
+                        width: parent.width
+                        height: 40
+
+                        Column {
+                            anchors.left: parent.left
+                            anchors.right: copySwitch.left
+                            anchors.rightMargin: 8
+                            anchors.verticalCenter: parent.verticalCenter
+
+                            StyledText {
+                                text: "Copy finished downloads here"
+                                font.pixelSize: Theme.fontSizeSmall + 1
+                                color: Theme.surfaceText
+                            }
+
+                            StyledText {
+                                width: parent.width
+                                wrapMode: Text.WordWrap
+                                text: "On the same network only. What this computer sent goes to the folder below."
+                                font.pixelSize: Theme.fontSizeSmall - 1
+                                color: Theme.surfaceVariantText
+                            }
+                        }
+
+                        BoolSwitch {
+                            id: copySwitch
+
+                            anchors.right: parent.right
+                            anchors.verticalCenter: parent.verticalCenter
+                            checked: tab.phoneSet.auto_copy === true
+                            onToggled: value => tab.savePhone({"auto_copy": value})
+                        }
+                    }
+
+                    Column {
+                        width: parent.width
+                        spacing: 4
+
+                        StyledText {
+                            text: "Copy into · blank: the download folder"
+                            font.pixelSize: Theme.fontSizeSmall
+                            color: Theme.surfaceVariantText
+                        }
+
+                        DirectoryField {
+                            id: phoneCopyDir
+
+                            objectName: "phoneCopyDir"
+                            width: parent.width
+                            placeholderText: "Download folder"
+                            dialogTitle: "Copy finished phone downloads into"
+                            text: tab.phoneSet.copy_dir || ""
+                            onTextChanged: phoneCopyDirSave.restart()
+
+                            Timer {
+                                id: phoneCopyDirSave
+
+                                interval: 800
+                                onTriggered: if (phoneCopyDir.text.trim() !== (tab.phoneSet.copy_dir || ""))
+                                                 tab.savePhone({"copy_dir": phoneCopyDir.text.trim()})
+                            }
+                        }
+                    }
+
+                    Column {
+                        width: parent.width
+                        spacing: 4
+
+                        StyledText {
+                            text: "Folder on the phone · blank: its download folder"
+                            font.pixelSize: Theme.fontSizeSmall
+                            color: Theme.surfaceVariantText
+                        }
+
+                        FillField {
+                            id: phoneFolder
+
+                            width: parent.width
+                            placeholderText: "Phone default"
+                            mono: true
+                            text: tab.phoneSet.folder || ""
+                            onEditingFinished: if (text.trim() !== (tab.phoneSet.folder || ""))
+                                                   tab.savePhone({"folder": text.trim()})
+                        }
                     }
                 }
             }

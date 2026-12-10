@@ -521,7 +521,9 @@ Singleton {
         if (callback)
             root._pending[id] = {
                 "callback": callback,
-                "at": Date.now()
+                "at": Date.now(),
+                // Pairing waits for the phone to confirm: up to two minutes.
+                "limit": message.path === "/api/remote/pair" ? 150000 : 20000
             }
         const line = JSON.stringify(message) + "\n"
         if (link.linkUp) {
@@ -560,7 +562,7 @@ Singleton {
             }
             for (const id in root._pending) {
                 const entry = root._pending[id]
-                if (now - entry.at < 20000)
+                if (now - entry.at < (entry.limit || 20000))
                     continue
                 delete root._pending[id]
                 entry.callback(null, "Aria Download Manager did not answer")
