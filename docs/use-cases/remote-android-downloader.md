@@ -118,6 +118,25 @@ Each command gets an ack or an error shown on the row.
   reconnects.
 - **Pairing identifies devices, not addresses:** a new IP needs no re-pairing.
 
+## Phone or desktop offline (store-and-forward)
+
+Desktop and phone never need to be online at the same time.
+
+1. Phone unreachable when a job is sent → the desktop puts it in the phone's **mailbox
+   on the VPS relay**, encrypted for the phone (the relay cannot read cookies).
+2. The row shows *Queued on relay*.
+3. When the phone reconnects, it fetches the mailbox, starts the jobs and acks them;
+   the relay deletes them. The row moves to *Downloading* once the desktop gets the ack.
+4. The other way: phone events (progress, done, errors) for an offline desktop go to that
+   desktop's mailbox; the desktop replays them when it comes back.
+5. Commands (pause, cancel, …) sent while the phone is away queue the same way, in order.
+6. Each job/command has an id, so a duplicate delivery is ignored.
+7. Unfetched mail expires after a configurable time (default 7 days); the desktop row
+   shows *Expired on relay* with *Resend*.
+
+**Limit:** cookies or signed links may expire while waiting. The phone then reports the
+HTTP error and the row offers *Retry with fresh link* (re-capture in the browser).
+
 ## Several desktops, one phone
 
 - Each desktop pairs with the phone on its own; the phone keeps a list and can revoke one.
@@ -141,6 +160,7 @@ Each command gets an ack or an error shown on the row.
 | 3 | Agent | Fork of AB Download Manager (user's fork, not yet in their repos). |
 | 4 | Files back to desktop | LAN only; automatic (setting) and on request. |
 | 5 | Topology | One phone, many desktops. |
+| 6 | Phone offline at capture | Store-and-forward via encrypted VPS mailbox; no need for both online at once. |
 
 ## Open questions
 
