@@ -214,6 +214,11 @@ body.offline .topbar .rate b { color: var(--on-surface-var); }
   & .dl-figure { margin-left: auto; flex: none; font-size: var(--fs-sm); color: var(--on-surface-var); font-variant-numeric: tabular-nums; }
   & .progress { height: 3px; }
   & .progress > i { background: var(--status); }
+  /* Fetching details has no fraction: a segment sweeps across, timed by the
+     clock (app.js sets the delay) so every row is in step and a new one joins
+     mid-sweep rather than growing from the left like progress. Same as the widget. */
+  & .progress > i.sweep { width: 30% !important; transition: none; background: var(--primary);
+    animation: meta-sweep 1400ms cubic-bezier(.455, .03, .515, .955) infinite; }
   &.is-waiting .progress > i { background: var(--outline); }
   & .dl-meta {
     font-size: var(--fs-sm); color: var(--on-surface-var);
@@ -784,3 +789,5 @@ body:has(#bulk-bar:not([hidden])) .dl .dl-main { cursor: pointer; }
   &.dragging::after { opacity: 1; background: var(--primary); }
 }
 body.resizing, body:has(.pane-grip.dragging) { cursor: col-resize; user-select: none; }
+
+@keyframes meta-sweep { from { transform: translateX(-100%); } to { transform: translateX(333.4%); } }

@@ -750,6 +750,12 @@ function updateRow(row, dl) {
 
   // A row's first width is where it is, not a slide from 0 (the transition is
   // for progress the row shows happening).
+  const sweeping = Boolean(dl.isMetadata);
+  if (sweeping !== r.fill.classList.contains('sweep')) {
+    r.fill.classList.toggle('sweep', sweeping);
+    // In step with every other row's sweep (and the widget's): by the clock.
+    r.fill.style.animationDelay = sweeping ? `-${Date.now() % 1400}ms` : '';
+  }
   const width = `${dl.isMetadata ? 30 : dl.progress}%`;
   if (!r.drawn) {
     r.fill.style.transition = 'none';

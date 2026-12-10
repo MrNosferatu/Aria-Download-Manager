@@ -926,13 +926,17 @@ Rectangle {
                     radius: parent.radius
                     color: Theme.primary
 
-                    NumberAnimation on x {
-                        running: row.fetchingDetails
-                        loops: Animation.Infinite
-                        from: -sweep.width
-                        to: track.width
-                        duration: 1400
-                        easing.type: Easing.InOutQuad
+                    //: Placed by the clock, not started with the row: every row
+                    //: sweeps in step, and one scrolled into view joins
+                    //: mid-sweep instead of growing from the left edge like
+                    //: progress. (The manager page's sweep keeps the same time.)
+                    FrameAnimation {
+                        running: row.fetchingDetails && row.visible
+                        onTriggered: {
+                            const t = (Date.now() % 1400) / 1400
+                            const e = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2
+                            sweep.x = -sweep.width + e * (track.width + sweep.width)
+                        }
                     }
                 }
             }
