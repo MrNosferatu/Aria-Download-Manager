@@ -113,6 +113,11 @@ class Copy:
     sha: Any = field(default_factory=hashlib.sha256)
     fh: Any = None
     started: float = field(default_factory=time.time)
+    #: A torrent: the file being copied (its path in the torrent), and the ones
+    #: after it as (path, where it goes).
+    file: str | None = None
+    rest: list = field(default_factory=list)
+    done: int = 0
 
 
 class RemoteEngine:
@@ -408,13 +413,17 @@ class RemoteEngine:
 
     async def add(self, dev_id: str | None, *, url: str, headers: dict | None = None,
                   page: str = "", name: str = "", folder: str = "", start: bool = True,
-                  size: int | None = None) -> str:
+                  size: int | None = None, kind: str = "", files: list[str] | None = None) -> str:
         dev = self.device(dev_id)
         job_id = uuid.uuid4().hex
         body = {"job_id": job_id, "url": url, "mirrors": [], "headers": headers or {},
                 "page": page, "name": name, "folder": folder or str(self._setting("folder", "") or ""),
                 "size": size, "sha256": None, "start": start, "queue": None,
                 "speed_limit": 0, "conns": int(self._setting("connections", 8) or 8)}
+        if kind:
+            body["kind"] = kind
+        if files:
+            body["files"] = list(files)
         dev.pending[job_id] = {**body, "sentAt": time.time()}
         await self._send(dev, "job.add", body)
         self.poke()
@@ -480,25 +489,39 @@ class RemoteEngine:
         folder = self.copy_dir()
         folder.mkdir(parents=True, exist_ok=True)
         name = os.path.basename(job.get("name") or job_id) or job_id
-        final = _free_name(folder / name)
-        part = final.with_name(final.name + ".part")
-        copy = Copy(job_id, final, part)
-        copy.fh = open(part, "wb")
+        files = [f for f in job.get("files") or [] if isinstance(f, dict) and f.get("path")]
+        if files:
+            plan = _torrent_plan(folder, files)
+            if not plan:
+                self.on_event("error", f"Copying {name} from {dev.name}: nothing to copy")
+                return
+            (first, dest), rest = plan[0], plan[1:]
+            copy = Copy(job_id, dest, dest.with_name(dest.name + ".part"), file=first, rest=rest)
+        else:
+            final = _free_name(folder / name)
+            copy = Copy(job_id, final, final.with_name(final.name + ".part"))
+        copy.final.parent.mkdir(parents=True, exist_ok=True)
+        copy.fh = open(copy.part, "wb")
         self.copies[job_id] = copy
         if not quiet:
             self.on_event("info", f"Copying {name} from {dev.name}")
-        env = dev.channel.send("file.get", {"job_id": job_id, "offset": 0}, eph=True)
-        if not await dev.link.send_lan(env):
+        if not await dev.link.send_lan(self._file_get(dev, copy)):
             self._drop_copy(job_id)
+
+    @staticmethod
+    def _file_get(dev: Device, copy: Copy) -> dict:
+        body = {"job_id": copy.job_id, "offset": copy.offset}
+        if copy.file is not None:
+            body["file"] = copy.file
+        return dev.channel.send("file.get", body, eph=True)
 
     async def _on_chunk(self, dev: Device, body: dict) -> None:
         copy = self.copies.get(body.get("job_id"))
-        if copy is None:
+        if copy is None or body.get("file") != copy.file:
             return
         if int(body.get("offset", -1)) != copy.offset:
             # A chunk lost on the way: ask again from where this side is.
-            env = dev.channel.send("file.get", {"job_id": copy.job_id, "offset": copy.offset}, eph=True)
-            await dev.link.send_lan(env)
+            await dev.link.send_lan(self._file_get(dev, copy))
             return
         data = base64.b64decode(body.get("data", ""))
         copy.fh.write(data)
@@ -507,17 +530,35 @@ class RemoteEngine:
 
     async def _on_end(self, dev: Device, body: dict) -> None:
         copy = self.copies.get(body.get("job_id"))
-        if copy is None:
+        if copy is None or body.get("file") != copy.file:
             return
         ok = int(body.get("size", -1)) == copy.offset and (
             not body.get("sha256") or body["sha256"] == copy.sha.hexdigest())
         copy.fh.close()
         copy.fh = None
+        if ok and copy.rest:
+            # A torrent: this file is in, on to the next one.
+            os.replace(copy.part, copy.final)
+            copy.done += 1
+            copy.file, copy.final = copy.rest.pop(0)
+            copy.part = copy.final.with_name(copy.final.name + ".part")
+            copy.final.parent.mkdir(parents=True, exist_ok=True)
+            copy.offset = 0
+            copy.sha = hashlib.sha256()
+            copy.fh = open(copy.part, "wb")
+            if not await dev.link.send_lan(self._file_get(dev, copy)):
+                self._drop_copy(copy.job_id)
+            return
         del self.copies[copy.job_id]
         if ok:
             os.replace(copy.part, copy.final)
-            dev.copied[copy.job_id] = str(copy.final)
-            self.on_event("info", f"Copied {copy.final.name} from {dev.name} to {copy.final.parent}")
+            if copy.file is not None:
+                top = _torrent_top(copy.final, copy.file)
+                dev.copied[copy.job_id] = str(top)
+                self.on_event("info", f"Copied {top.name} ({copy.done + 1} files) from {dev.name} to {top.parent}")
+            else:
+                dev.copied[copy.job_id] = str(copy.final)
+                self.on_event("info", f"Copied {copy.final.name} from {dev.name} to {copy.final.parent}")
         else:
             with contextlib.suppress(OSError):
                 copy.part.unlink()
@@ -575,7 +616,7 @@ class RemoteEngine:
             "seeder": False,
             "dir": str(Path(copied).parent) if copied else "",
             "eta": job.get("eta") if speed else None,
-            "numFiles": 1,
+            "numFiles": len(job.get("files") or []) or 1,
             "numPieces": 0,
             "pieceLength": 0,
             "isTorrent": False,
@@ -587,7 +628,9 @@ class RemoteEngine:
             "path": copied,
             "firstUri": job.get("url", ""),
             "device": {"id": dev.id, "name": dev.name or dev.id, "link": link},
+            # Torrent rows stay plain rows here: the phone has no peers or pieces to show.
             "remote": {"stage": stage, "folder": job.get("folder", ""), "path": job.get("path", ""),
+                       "kind": job.get("kind") or "",
                        "addedBy": job.get("added_by", self.me.id if status == "pending" else ""),
                        "mine": job.get("added_by", self.me.id) == self.me.id,
                        "copied": bool(copied), "copying": job_id in self.copies,
@@ -627,3 +670,39 @@ def _free_name(path: Path) -> Path:
         if not candidate.exists() and not candidate.with_name(candidate.name + ".part").exists():
             return candidate
     return path.with_name(f"{stem} ({uuid.uuid4().hex[:6]}){suffix}")
+
+
+def _torrent_plan(folder: Path, files: list[dict]) -> list[tuple[str, Path]]:
+    """Where each of a torrent's files goes: under `folder`, its own folder (the
+    torrent's name, made unique once) when it has one, as on the phone."""
+    plan: list[tuple[str, Path]] = []
+    tops: dict[str, Path] = {}
+    for f in files:
+        path = str(f["path"])
+        parts = [p for p in path.replace("\\", "/").split("/") if p]
+        if not parts or any(p in (".", "..") for p in parts):
+            continue
+        if len(parts) == 1:
+            plan.append((path, _free_name(folder / parts[0])))
+            continue
+        top = tops.get(parts[0])
+        if top is None:
+            top = tops[parts[0]] = _free_dir(folder / parts[0])
+        plan.append((path, top.joinpath(*parts[1:])))
+    return plan
+
+
+def _free_dir(path: Path) -> Path:
+    if not path.exists():
+        return path
+    for n in range(1, 1000):
+        candidate = path.with_name(f"{path.name} ({n})")
+        if not candidate.exists():
+            return candidate
+    return path.with_name(f"{path.name} ({uuid.uuid4().hex[:6]})")
+
+
+def _torrent_top(final: Path, file: str) -> Path:
+    """The torrent's own folder from one of its copied files (or the file itself)."""
+    depth = len([p for p in file.replace("\\", "/").split("/") if p])
+    return final if depth <= 1 else final.parents[depth - 2]

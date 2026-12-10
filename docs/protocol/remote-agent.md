@@ -192,6 +192,13 @@ so a resend after a lost ack cannot create a duplicate.
 }
 ```
 
+A torrent (a `magnet:` link or a `.torrent` link, fetched with `headers`) adds
+`"kind": "torrent"` and, when only some of its files are wanted, `"files"`: their
+paths in the torrent as the desktop's engine lists them (`Show/s1/e1.mkv`; the
+torrent's name first when it has a folder). Absent means all of them. The agent
+gets the metadata itself, so this works while it is offline. It stops at 100%,
+without seeding.
+
 Maps onto the fork's `start-headless-download`: `url`+`headers`+`page` →
 `downloadSource`, `name`, `folder`, `queue`→`queueId`, `start`→`startDownload`.
 
@@ -224,10 +231,15 @@ The agent keeps a `rev` counter, +1 on every job change. A manager sends
 
 | Type | Dir | Body |
 |---|---|---|
-| `file.get` | M→A | `{job_id, offset}` |
-| `file.chunk` | A→M | `{job_id, offset, data: b64}`, 256 KiB per chunk, **eph** |
-| `file.end` | A→M | `{job_id, size, sha256}` |
+| `file.get` | M→A | `{job_id, offset, file?}` |
+| `file.chunk` | A→M | `{job_id, file?, offset, data: b64}`, 256 KiB per chunk, **eph** |
+| `file.end` | A→M | `{job_id, file?, size, sha256}` |
 | `file.done` | M→A | `{job_id, ok}`: lets the agent delete the file if configured |
+
+A torrent's job record lists its `files` (`[{path, size}]`, the chosen ones):
+the manager asks for each by `file` (its path) in turn, into a folder of the
+torrent's name, and sends `file.done` after the last. A `file` not in the list
+is refused with `error {code: "unknown_file"}`.
 
 Refused with `error {code: "lan_only"}` when the link is the relay. Resume by
 re-sending `file.get` with the received offset.
@@ -254,6 +266,10 @@ re-sending `file.get` with the received offset.
 }
 ```
 
+A torrent also has `"kind": "torrent"` and `"files": [{"path", "size"}]` (the
+chosen files; `total` is their sum, `path` its folder, or its file when it has
+one).
+
 ## 8. Error codes
 
 | Code | Meaning |
@@ -266,6 +282,9 @@ re-sending `file.get` with the received offset.
 | `http_<n>` | Origin answered with status *n* (403 → offer *Retry with fresh link*). |
 | `network` | Origin unreachable. |
 | `lan_only` | Copy back over the relay. |
+| `torrent` | The torrent failed (bad metadata, a file error). |
+| `files` | None of the chosen files are in the torrent. |
+| `unknown_file` | `file.get` for a file the job does not have. |
 | `unsupported` | Feature not in this agent (`hello.features` lists what is). |
 
 ## 9. Versioning

@@ -53,6 +53,8 @@ class FakeAgent:
         self._relay_task: asyncio.Task | None = None
         self._http: aiohttp.ClientSession | None = None
         self.lan_enabled = True
+        #: link -> {path in the torrent: bytes}: what a torrent link "downloads"
+        self.torrents: dict[str, dict[str, bytes]] = {}
 
     # ---- lifecycle ------------------------------------------------------------
     async def start(self, port: int) -> None:
@@ -267,6 +269,9 @@ class FakeAgent:
         if job_id in self.jobs:
             await self.send(mid, "job.accepted", {"job_id": job_id})
             return
+        if body.get("kind") == "torrent":
+            await self._add_torrent(mid, body)
+            return
         name = os.path.basename(body.get("name") or body["url"].split("?")[0].rstrip("/")) or job_id
         folder = self.folder / (body.get("folder") or "")
         folder.mkdir(parents=True, exist_ok=True)
@@ -282,8 +287,32 @@ class FakeAgent:
         if body.get("start", True):
             self._start(job)
 
+    async def _add_torrent(self, mid: str, body: dict) -> None:
+        """Like the app: the chosen files (all when none are named), under the folder."""
+        content = self.torrents.get(body["url"])
+        if content is None:
+            await self.send(mid, "job.rejected", {"job_id": body["job_id"], "code": "torrent", "message": "unknown"})
+            return
+        wanted = set(body.get("files") or content)
+        chosen = {p: d for p, d in content.items() if p in wanted}
+        folder = self.folder / (body.get("folder") or "")
+        for path, data in chosen.items():
+            (folder / path).parent.mkdir(parents=True, exist_ok=True)
+            (folder / path).write_bytes(data)
+        name = next(iter(content)).split("/")[0]
+        job = {"job_id": body["job_id"], "added_by": mid, "name": name, "url": body["url"], "headers": {},
+               "folder": body.get("folder") or "", "path": str(folder / name), "status": "done", "error": None,
+               "total": sum(map(len, chosen.values())), "done": sum(map(len, chosen.values())),
+               "speed_limit": 0, "position": len(self.jobs), "added_at": int(time.time() * 1000),
+               "finished_at": int(time.time() * 1000), "sha256": None, "kind": "torrent",
+               "files": [{"path": p, "size": len(d)} for p, d in chosen.items()],
+               "base": str(folder)}
+        self.jobs[job["job_id"]] = job
+        await self.send(mid, "job.accepted", {"job_id": job["job_id"]})
+        await self._state(job)
+
     def _public(self, job: dict) -> dict:
-        return {k: v for k, v in job.items() if k != "headers"}
+        return {k: v for k, v in job.items() if k not in ("headers", "base")}
 
     async def _state(self, job: dict) -> None:
         self.rev += 1
@@ -379,13 +408,21 @@ class FakeAgent:
             await self._put(mid, ch.send("error", {"code": "unknown_job", "message": "not finished"}))
             return
         offset = int(body.get("offset") or 0)
-        data = Path(job["path"]).read_bytes()
+        part = body.get("file")
+        if part is not None:
+            if part not in {f["path"] for f in job.get("files") or []}:
+                await self._put(mid, ch.send("error", {"code": "unknown_file", "message": part}))
+                return
+            data = (Path(job["base"]) / part).read_bytes()
+        else:
+            data = Path(job["path"]).read_bytes()
+        extra = {"file": part} if part is not None else {}
         for pos in range(offset, len(data), CHUNK):
-            env = ch.send("file.chunk", {"job_id": job["job_id"], "offset": pos,
+            env = ch.send("file.chunk", {"job_id": job["job_id"], **extra, "offset": pos,
                                          "data": base64.b64encode(data[pos:pos + CHUNK]).decode()}, eph=True)
             if not await self._put(mid, env, lan_only=True):
                 return
-        await self._put(mid, ch.send("file.end", {"job_id": job["job_id"], "size": len(data),
+        await self._put(mid, ch.send("file.end", {"job_id": job["job_id"], **extra, "size": len(data),
                                                   "sha256": hashlib.sha256(data).hexdigest()}, eph=True),
                         lan_only=True)
 

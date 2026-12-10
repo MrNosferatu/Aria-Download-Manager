@@ -57,7 +57,46 @@ async def wait_file(path: Path, timeout: float = 600) -> str:
     raise TimeoutError(path)
 
 
-async def web_server(files: dict[str, bytes]) -> web.AppRunner:
+def bencode(v) -> bytes:
+    if isinstance(v, int):
+        return b"i%de" % v
+    if isinstance(v, str):
+        v = v.encode()
+    if isinstance(v, bytes):
+        return b"%d:%s" % (len(v), v)
+    if isinstance(v, list):
+        return b"l" + b"".join(map(bencode, v)) + b"e"
+    return b"d" + b"".join(bencode(k) + bencode(v[k]) for k in sorted(v)) + b"e"
+
+
+def make_torrent(name: str, content: dict[str, bytes], web_seed: str) -> bytes:
+    """A multi-file torrent whose only source is an HTTP web seed (BEP 19): the
+    phone downloads real torrent data with no peers and no internet."""
+    piece = 64 * 1024
+    blob = b"".join(content.values())
+    pieces = b"".join(hashlib.sha1(blob[i:i + piece]).digest() for i in range(0, len(blob), piece))
+    info = {"name": name, "piece length": piece, "pieces": pieces,
+            # paths inside the torrent's folder: its name is not repeated in them
+            "files": [{"length": len(d), "path": p.split("/")[1:]} for p, d in content.items()]}
+    return bencode({"info": info, "url-list": [web_seed], "announce": "http://127.0.0.1:1/announce"})
+
+
+async def web_server(files: dict[str, bytes], seeded: dict[str, bytes]) -> web.AppRunner:
+    async def seed(request: web.Request):
+        data = seeded.get(request.match_info["path"])
+        if data is None:
+            raise web.HTTPNotFound()
+        start, end = 0, len(data) - 1
+        if rng := request.headers.get("Range"):
+            a, _, b = rng.split("=")[1].partition("-")
+            start, end = int(a), int(b) if b else len(data) - 1
+        body = data[start:end + 1]
+        resp = web.Response(body=body, status=206 if rng else 200)
+        resp.headers["Accept-Ranges"] = "bytes"
+        if rng:
+            resp.headers["Content-Range"] = f"bytes {start}-{end}/{len(data)}"
+        return resp
+
     async def handle(request: web.Request):
         name = request.match_info["name"]
         if name not in files:
@@ -84,6 +123,7 @@ async def web_server(files: dict[str, bytes]) -> web.AppRunner:
 
     app = web.Application()
     app.router.add_get("/f/{name}", handle)
+    app.router.add_get("/seed/{path:.+}", seed)
     runner = web.AppRunner(app)
     await runner.setup()
     await web.TCPSite(runner, "0.0.0.0", WEB_PORT).start()
@@ -97,7 +137,10 @@ async def main_async() -> None:
     tmp = Path(tempfile.mkdtemp(prefix="adm-e2e-"))
     files = {"small.bin": os.urandom(300_000), "private.bin": os.urandom(120_000),
              "slow.bin": os.urandom(4_000_000), "offline.bin": os.urandom(90_000)}
-    web_runner = await web_server(files)
+    show = {"Show/s1/e1.mkv": os.urandom(700_000), "Show/s1/e2.mkv": os.urandom(450_000),
+            "Show/extras/skip.txt": os.urandom(90_000)}
+    files["show.torrent"] = make_torrent("Show", show, f"http://10.0.2.2:{WEB_PORT}/seed/")
+    web_runner = await web_server(files, show)
     base = f"http://10.0.2.2:{WEB_PORT}/f"
 
     relay_runner = None
@@ -169,6 +212,47 @@ async def main_async() -> None:
             got = next((tmp / "copies").glob("private*"), None)
             check("the copy matches the original", got is not None and got.read_bytes() == files["private.bin"],
                   str(got))
+
+            # ---- a torrent, two of its three files, copied back as its folder ---------------
+            status, body = await call("POST", "/api/intake/add", {
+                "url": f"{base}/show.torrent", "target": "phone",
+                "torrentFiles": ["Show/s1/e1.mkv", "Show/s1/e2.mkv"]})
+            tgid = (body.get("gids") or [None])[0]
+            check("a torrent sent to the phone", status == 200 and str(tgid).startswith("rm-"), str(body))
+            check("…downloaded there (web seed)", await wait_for(
+                lambda: (row(tgid) or {}).get("status") == "complete", 120), str(row(tgid)))
+            check("…only the chosen files counted", (row(tgid) or {}).get("total") == 1_150_000
+                  and (row(tgid) or {}).get("numFiles") == 2, str(row(tgid)))
+            check("…its folder copied back", await wait_for(
+                lambda: bool(((row(tgid) or {}).get("remote") or {}).get("copied")), 60), str(row(tgid)))
+            top = Path((row(tgid) or {}).get("path") or tmp / "none")
+            got = sorted(str(p.relative_to(top)) for p in top.rglob("*") if p.is_file()) if top.is_dir() else []
+            check("…with the chosen files intact", got == ["s1/e1.mkv", "s1/e2.mkv"]
+                  and (top / "s1/e1.mkv").read_bytes() == show["Show/s1/e1.mkv"]
+                  and (top / "s1/e2.mkv").read_bytes() == show["Show/s1/e2.mkv"], f"{top} {got}")
+            status, body = await call("DELETE", f"/api/download/{tgid}?delete_files=true")
+            check("…removed with its files", status == 200 and await wait_for(lambda: row(tgid) is None, 30), str(body))
+            left = subprocess.run([ADB, "shell", "find /sdcard/Download -path '*Show/s1*'"],
+                                  capture_output=True, text=True)
+            check("…gone from the phone too", await wait_for(lambda: not subprocess.run(
+                [ADB, "shell", "find /sdcard/Download -path '*Show/s1/*'"], capture_output=True, text=True).stdout.strip(), 15),
+                  left.stdout)
+
+            # ---- optional: a real magnet, its metadata from the swarm ----------------------
+            # E2E_MAGNET=magnet:?… (a well-seeded legal torrent): the phone asks DHT and
+            # the trackers for the metadata, then downloads; stopped once data flows.
+            if os.environ.get("E2E_MAGNET"):
+                status, body = await call("POST", "/api/intake/add", {
+                    "url": os.environ["E2E_MAGNET"], "target": "phone"})
+                mgid = (body.get("gids") or [None])[0]
+                check("a magnet sent to the phone", status == 200 and str(mgid).startswith("rm-"), str(body))
+                check("…its metadata from the swarm", await wait_for(
+                    lambda: (row(mgid) or {}).get("total", 0) > 0, 240), str(row(mgid)))
+                check("…and data flowing", await wait_for(
+                    lambda: (row(mgid) or {}).get("completed", 0) > 0, 240), str(row(mgid)))
+                status, body = await call("DELETE", f"/api/download/{mgid}?delete_files=true")
+                check("…removed with its files", status == 200 and await wait_for(lambda: row(mgid) is None, 30),
+                      str(body))
 
             # ---- refused without the cookie -----------------------------------------------
             status, body = await call("POST", "/api/intake/add", {

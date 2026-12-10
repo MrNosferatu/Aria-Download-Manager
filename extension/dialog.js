@@ -210,8 +210,9 @@ function folderOf(pre) {
 }
 
 //: Paired phones: "Download on" this computer or one of them. On a phone the
-//: local folder, the VPN and aria2's connection settings do not apply.
-async function setupTarget() {
+//: local folder, the VPN and aria2's connection settings do not apply (for a
+//: torrent: the folder and the torrent's options; the files chosen still do).
+async function setupTarget(pre = 'f') {
   let remote = null;
   try {
     remote = await call('GET', '/api/remote');
@@ -224,7 +225,7 @@ async function setupTarget() {
   const choices = [{ id: '', name: 'This computer' },
     ...phones.map((d) => ({ id: d.id, name: d.name, device: d }))];
   D.target = choices.some((c) => c.id === lastTarget) ? lastTarget : '';
-  const box = $('f-target');
+  const box = $(`${pre}-target`);
   const draw = () => {
     box.replaceChildren(...choices.map((c) => {
       const chip = document.createElement('button');
@@ -242,16 +243,20 @@ async function setupTarget() {
       return chip;
     }));
     const phone = choices.find((c) => c.id === D.target)?.device;
-    $('f-local-dir').hidden = Boolean(phone);
-    $('f-more').hidden = Boolean(phone);
-    if (probeVpnShown()) $('f-vpn-row').hidden = Boolean(phone);
-    $('f-phone-folder-row').hidden = !phone;
-    $('f-target-hint').textContent = !phone ? ''
+    $(`${pre}-local-dir`).hidden = Boolean(phone);
+    if (pre === 'f') {
+      $('f-more').hidden = Boolean(phone);
+      if (probeVpnShown()) $('f-vpn-row').hidden = Boolean(phone);
+    } else {
+      $('t-opts').hidden = Boolean(phone);
+    }
+    $(`${pre}-phone-folder-row`).hidden = !phone;
+    $(`${pre}-target-hint`).textContent = !phone ? ''
       : phone.link === 'lan' ? 'On the same network: it starts now, and comes back here when done.'
         : phone.link === 'relay' ? 'Through the relay: it starts now and stays on the phone.'
           : 'The phone is offline: it starts once the phone is back online.';
   };
-  $('f-target-row').hidden = false;
+  $(`${pre}-target-row`).hidden = false;
   draw();
 }
 
@@ -548,6 +553,7 @@ function showTorrent(data) {
   });
   $('logo-path').setAttribute('d', FILE_KINDS.torrent[1]);
   paintTorrentTotals();
+  setupTarget('t').catch(() => {});
 }
 
 //: "3 of 5 files · 712 MiB of 1.1 GiB" in the subtitle, and a start button that
@@ -564,6 +570,7 @@ function paintTorrentTotals() {
 }
 
 async function submitTorrent() {
+  if (D.target) return sendTorrentToPhone();
   const gid = D.gid;
   await call('POST', `/api/download/${gid}/files`, { levels: D.levels });
   const options = {};
@@ -581,6 +588,30 @@ async function submitTorrent() {
   await rememberDir(dir);
   // The metadata download (aria2) has done its job; the torrent is the user's now.
   D.owned.clear();
+  dropBrowser();
+  await api.runtime.sendMessage({ type: 'dialogAdded', name: $('title').textContent }).catch(() => {});
+  closeSoon();
+}
+
+//: The phone downloads it itself: the link, and the files chosen here by their
+//: path in the torrent (none sent = all of them). The copy held here to read the
+//: file list goes.
+async function sendTorrentToPhone() {
+  const p = D.payload;
+  const chosen = D.files.filter((f) => Number(D.levels[f.index]) > 0);
+  const files = chosen.length === D.files.length ? null : chosen.map((f) => relative(f.path));
+  await call('POST', '/api/intake/add', {
+    url: p.url,
+    referer: p.referer || null,
+    cookie: p.cookie || null,
+    userAgent: p.userAgent || null,
+    paused: !!p.paused,
+    source: p.source || null,
+    target: D.target,
+    remoteFolder: $('t-phone-folder').value.trim() || null,
+    torrentFiles: files,
+  });
+  abandon();
   dropBrowser();
   await api.runtime.sendMessage({ type: 'dialogAdded', name: $('title').textContent }).catch(() => {});
   closeSoon();

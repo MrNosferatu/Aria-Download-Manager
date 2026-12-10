@@ -20,6 +20,9 @@ $A push $W/state.json /data/local/tmp/state.json >/dev/null
 $A shell "run-as $P cp /data/local/tmp/state.json files/remote/state.json"
 $A forward tcp:17339 tcp:7339 >/dev/null
 $A shell input keyevent KEYCODE_WAKEUP
+# A system dialog left from booting (an ANR of a system app) would cover the app.
+$A shell am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS >/dev/null 2>&1
+timeout 8 $T/ui.py tap Wait >/dev/null 2>&1
 $A shell monkey -p $P -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1
 sleep 5
 timeout 60 $T/ui.py tap Menu >/dev/null && sleep 1 && timeout 60 $T/ui.py tap Settings >/dev/null && sleep 2

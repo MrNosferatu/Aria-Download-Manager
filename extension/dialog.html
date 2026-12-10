@@ -81,7 +81,16 @@
 <!-- A torrent: what qBittorrent asks once it has the file list. -->
 <template id="torrent-view">
   <div class="stack">
-    <div class="field">
+    <div class="field" id="t-target-row" hidden>
+      <span>Download on</span>
+      <div id="t-target" class="fchips" role="radiogroup" aria-label="Download on"></div>
+      <span id="t-target-hint" class="hint"></span>
+    </div>
+    <div class="field" id="t-phone-folder-row" hidden>
+      <span>Folder on the phone <small>blank: its download folder</small></span>
+      <input id="t-phone-folder" placeholder="Download/ADM" spellcheck="false">
+    </div>
+    <div class="field" id="t-local-dir">
       <span>Save to</span>
       <div class="folder">
         <div id="t-chips" class="fchips" role="radiogroup" aria-label="Save to"></div>
@@ -91,7 +100,7 @@
       <input id="t-dir-custom" placeholder="/path/to/folder" spellcheck="false" hidden>
     </div>
     <div id="t-tree"></div>
-    <div class="opts">
+    <div class="opts" id="t-opts">
       <label class="setting" for="t-donly">
         <span class="text">
           <span class="label">Stop sharing when done</span>

@@ -245,6 +245,9 @@ class IntakeRequest(BaseModel):
     target: str | None = None
     #: The folder on the phone, relative to its download folder.
     remoteFolder: str | None = None
+    #: A torrent sent to the phone: the files to download there, by their path
+    #: in the torrent (the dialog's choice); absent for all of them.
+    torrentFiles: list[str] | None = None
     url: str | None = None
     urls: list[str] = Field(default_factory=list)
     filename: str | None = None
@@ -817,15 +820,17 @@ def create_app(cfg: Config) -> FastAPI:
         return options
 
     async def _to_phone(target: str, uris: list[str], headers: dict, *, page: str = "",
-                        name: str = "", folder: str = "", paused: bool = False, source: str = "") -> dict:
+                        name: str = "", folder: str = "", paused: bool = False, source: str = "",
+                        torrent_files: list[str] | None = None) -> dict:
         r = _remote()
         device = None if target in ("phone", "remote") else target
         gids = []
         for uri in uris:
-            if uri.startswith("magnet:") or uri.lower().split("?")[0].endswith(".torrent"):
-                raise HTTPException(400, "torrents cannot be sent to the phone yet")
+            torrent = uri.startswith("magnet:") or uri.lower().split("?")[0].endswith(".torrent")
             gids.append(await r.add(device, url=uri, headers=headers, page=page,
-                                    name=name if len(uris) == 1 else "", folder=folder, start=not paused))
+                                    name=name if len(uris) == 1 and not torrent else "", folder=folder,
+                                    start=not paused, kind="torrent" if torrent else "",
+                                    files=torrent_files if torrent and len(uris) == 1 else None))
         poller.poke()
         store.add_event("info", f"Sent {os.path.basename(uris[0].split('?')[0]) or uris[0]}"
                         + (f" (+{len(uris) - 1} more)" if len(uris) > 1 else "") + " to the phone",
@@ -2075,7 +2080,7 @@ def create_app(cfg: Config) -> FastAPI:
             result = await _to_phone(req.target, uris, headers, page=req.referer or "",
                                      name=os.path.basename((req.filename or "").strip()),
                                      folder=req.remoteFolder or "", paused=req.paused,
-                                     source=req.source or "browser")
+                                     source=req.source or "browser", torrent_files=req.torrentFiles)
             store.captured_at = time.time()
             return result
 

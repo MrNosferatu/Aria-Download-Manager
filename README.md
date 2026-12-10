@@ -104,8 +104,9 @@ More in [dms-plugin/README.md](dms-plugin/README.md).
   you follow, pause, resume and remove it here. On the same network it is
   reached directly and finished files are copied back; away from it, through a
   small [relay](relay/README.md) on your own server, which also holds downloads
-  for the phone while it is off. See
-  [the use case](docs/use-cases/remote-android-downloader.md).
+  for the phone while it is off. Torrents too: the dialog reads the file list
+  here, the phone downloads the files you tick and stops at 100% (no seeding).
+  See [the use case](docs/use-cases/remote-android-downloader.md).
 
 ## Configuration
 

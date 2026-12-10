@@ -26,6 +26,13 @@ The download service stays up while the agent is on and paired
   saved, and acked only once handled and saved, so killing the app loses nothing.
   A gap in a computer's sequence is given up after 30 s.
 - **Folder:** relative to ABDM's download folder; `..` is refused.
+- **Torrents** (`android/app/.../torrent/`): a downloader type of their own
+  beside HTTP and HLS, on libtorrent (libtorrent4j). The metadata comes from the
+  magnet's peers or the `.torrent` link (with the browser's cookies), the files
+  are the ones chosen in the desktop's dialog, and it stops at 100% without
+  seeding. The session runs only while a torrent does. Torrents arrive only from
+  computers: the phone's own add and edit screens do not offer them. Copy back
+  brings the chosen files, in the torrent's folder.
 
 Not done (the computers are told `unsupported`): the phone-wide speed limit
 (`cmd.limit` without a job), `cmd.parallel`, `cmd.reorder`, mDNS discovery (the

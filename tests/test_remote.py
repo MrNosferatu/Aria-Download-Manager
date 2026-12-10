@@ -142,6 +142,27 @@ async def main_async() -> None:
             check("the copy is the same file", copied.parent == tmp / "copies"
                   and copied.read_bytes() == files["private.bin"], str(copied))
 
+            # ---- a torrent, some of its files, copied back as its folder ---------------------
+            magnet = "magnet:?xt=urn:btih:" + "ab" * 20 + "&dn=Show"
+            agent.torrents[magnet] = {"Show/s1/e1.mkv": b"one" * 5000, "Show/s1/e2.mkv": b"two" * 5000,
+                                      "Show/extras/x.txt": b"skip me"}
+            (tmp / "copies" / "Show").mkdir(parents=True, exist_ok=True)  # taken: the copy goes beside it
+            status, body = await call("POST", "/api/intake/add", {
+                "url": magnet, "target": "phone", "torrentFiles": ["Show/s1/e1.mkv", "Show/s1/e2.mkv"]})
+            check("a magnet goes to the phone", status == 200 and body["gids"][0].startswith("rm-"), str(body))
+            tgid = body["gids"][0]
+            check("as a torrent with the files chosen", await wait_for(
+                lambda: [f["path"] for f in agent.jobs.get(tgid[3:], {}).get("files", [])]
+                == ["Show/s1/e1.mkv", "Show/s1/e2.mkv"], 5), str(agent.jobs.get(tgid[3:])))
+            check("its folder is copied back", await wait_for(
+                lambda: (row(tgid) or {}).get("remote", {}).get("copied"), 10), str(row(tgid)))
+            top = Path(row(tgid)["path"])
+            check("beside the folder already there, with only the chosen files",
+                  top == tmp / "copies" / "Show (1)"
+                  and sorted(str(p.relative_to(top)) for p in top.rglob("*") if p.is_file()) == ["s1/e1.mkv", "s1/e2.mkv"]
+                  and (top / "s1/e2.mkv").read_bytes() == b"two" * 5000, str(top))
+            check("the row counts the files", row(tgid)["numFiles"] == 2 and row(tgid)["remote"]["kind"] == "torrent")
+
             # ---- pause, resume, remove -------------------------------------------------------
             os.environ["FAKE_AGENT_DELAY"] = "0.05"
             status, body = await call("POST", "/api/downloads", {"url": f"{base}/big.bin", "target": "phone"})
