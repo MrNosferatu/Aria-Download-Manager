@@ -26,6 +26,8 @@ WORDS = {"shutdown": "Shutting down", "suspend": "Suspending"}
 def downloading(snapshot: dict) -> bool:
     """Something is still to finish: running (not just sharing) or queued."""
     for dl in snapshot.get("downloads", []):
+        if dl.get("engine") == "remote":
+            continue  # on the phone: this computer may still shut down
         status = dl.get("status")
         if status == "waiting" or (status == "active" and not dl.get("seeder")):
             return True

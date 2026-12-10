@@ -240,6 +240,10 @@ class Poller:
         #: Other engines' downloads (qBittorrent): async callables returning
         #: (rows, {"dl_info_speed", "up_info_speed"}) or None while unavailable.
         self.sources: list[Any] = []
+        #: Downloads running elsewhere (the remote Android agent): callables
+        #: returning rows. Shown and counted, but outside the session pause and
+        #: the speed totals, which are about this computer.
+        self.remote_sources: list[Any] = []
         #: The session pause (session.Session), when there is one.
         self.session = None
         self._task: asyncio.Task | None = None
@@ -406,6 +410,14 @@ class Poller:
             down_total = sum(row["speed"] for row in downloads if row.get("status") == "active")
             extra_up = 0
             stat = {**stat, "uploadSpeed": 0}
+        for source in self.remote_sources:
+            try:
+                rows = source() or []
+            except Exception:  # noqa: BLE001 - a remote source must not stop polling
+                rows = []
+            for row in rows:
+                row["speed"] = int(row.get("downloadSpeed") or 0)
+                downloads.append(row)
         others = [d for d in downloads if d.get("engine", "aria2") != "aria2"]
         # Forget downloads that have gone away, so the map cannot grow forever.
         live = {d["gid"] for d in downloads if d["gid"]}

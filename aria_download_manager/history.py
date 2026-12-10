@@ -126,6 +126,8 @@ class History:
         for download in snapshot.get("downloads", []):
             if download.get("isMetadata"):
                 continue  # the wait before a torrent, not a download to record
+            if download.get("engine") == "remote":
+                continue  # the phone keeps its own list
             key = download.get("path") or download.get("gid")
             if not key:
                 continue

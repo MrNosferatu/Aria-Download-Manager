@@ -49,6 +49,8 @@ VERSION = "1.1.1"
 # request models
 # --------------------------------------------------------------------------
 class AddRequest(BaseModel):
+    target: str | None = None
+    remoteFolder: str | None = None
     uris: list[str] = Field(default_factory=list)
     url: str | None = None
     options: dict[str, Any] = Field(default_factory=dict)
@@ -188,6 +190,18 @@ class AfterAllRequest(BaseModel):
     action: str = ""
 
 
+class PairRequest(BaseModel):
+    link: str
+
+
+class RefreshRequest(BaseModel):
+    url: str
+    headers: dict[str, str] = Field(default_factory=dict)
+    cookie: str | None = None
+    referer: str | None = None
+    userAgent: str | None = None
+
+
 class OpenRequest(BaseModel):
     #: Open the containing folder instead of the file itself.
     folder: bool = False
@@ -227,6 +241,10 @@ class PickFolderRequest(BaseModel):
 class IntakeRequest(BaseModel):
     """Deliberately lenient: the browser extension sends whatever the page gave it."""
 
+    #: A paired phone's id (or "phone" for the only one): download it there.
+    target: str | None = None
+    #: The folder on the phone, relative to its download folder.
+    remoteFolder: str | None = None
     url: str | None = None
     urls: list[str] = Field(default_factory=list)
     filename: str | None = None
@@ -259,6 +277,45 @@ def clean_options(options: dict[str, Any] | None) -> dict[str, Any]:
             continue
         out[key] = stringify(value)
     return out
+
+
+def remote_gid(gid: str) -> bool:
+    return str(gid or "").startswith("rm-")
+
+
+def _header_dict(lines) -> dict[str, str]:
+    out: dict[str, str] = {}
+    if isinstance(lines, str):
+        lines = [lines]
+    for line in lines or []:
+        name, _, value = str(line).partition(":")
+        if name.strip() and value.strip():
+            out[name.strip()] = value.strip()
+    return out
+
+
+def _remote_headers(headers: dict | None, cookie: str | None, referer: str | None,
+                    user_agent: str | None) -> dict[str, str]:
+    """The request headers the phone replays: the browser's own, cookies and all."""
+    out = {str(k): str(v) for k, v in (headers or {}).items() if k and v}
+    if cookie:
+        out["Cookie"] = cookie
+    if referer:
+        out["Referer"] = referer
+    if user_agent:
+        out["User-Agent"] = user_agent
+    return out
+
+
+def _remote_engine(cfg: Config, store: Store, poller: Poller):
+    """The phone engine, or None without PyNaCl (the rest of the manager runs on)."""
+    try:
+        from .remote.engine import RemoteEngine
+    except ImportError:
+        return None
+    return RemoteEngine(cfg, DEFAULT_STATE_DIR,
+                        lambda level, message, **kw: store.add_event(level, message, **kw),
+                        poke=poller.poke)
 
 
 def split_uris(*sources: Any) -> list[str]:
@@ -428,6 +485,14 @@ def create_app(cfg: Config) -> FastAPI:
                       lambda level, message, **kw: store.add_event(level, message, **kw))
     qb.prepare_torrent = lambda options, data: router.apply(options, torrent=data)
     poller.sources.append(qb.poll)
+    # Downloads on a paired phone (remote/): rows like any other engine's.
+    remote = _remote_engine(cfg, store, poller)
+    if remote is not None:
+        poller.remote_sources.append(remote.rows)
+        poller.extras["remote"] = remote.public_state
+    else:
+        poller.extras["remote"] = lambda: {"enabled": False, "devices": [],
+                                           "error": "PyNaCl is not installed"}
     # The session pause: transfers halted, every download's state kept (session.py).
     session = Session(DEFAULT_STATE_DIR / "session.json",
                       lambda level, message, **kw: store.add_event(level, message, **kw))
@@ -555,6 +620,11 @@ def create_app(cfg: Config) -> FastAPI:
                 store.add_event("error", f"Could not cap torrent uploads: {exc}")
         await qb.start()
         await vpn.start()
+        if remote is not None:
+            try:
+                await remote.start()
+            except Exception as exc:
+                store.add_event("error", f"Remote downloads unavailable: {exc}")
         poller.start()
         store.add_event("info", f"IPC socket listening at {ipc.path}")
         try:
@@ -566,6 +636,8 @@ def create_app(cfg: Config) -> FastAPI:
             history.save(force=True)
             timeline.save(force=True)
             await poller.stop()
+            if remote is not None:
+                await remote.stop()
             await qb.stop()
             await vpn.stop()
             await supervisor.stop()
@@ -583,6 +655,7 @@ def create_app(cfg: Config) -> FastAPI:
     app.state.media_jobs = media_jobs
     app.state.ipc = ipc
     app.state.qb = qb
+    app.state.remote = remote
     app.state.vpn = vpn
     app.state.finisher = finisher
     app.state.after_all = after_all
@@ -591,6 +664,18 @@ def create_app(cfg: Config) -> FastAPI:
     async def qbittorrent_error_handler(request: Request, exc: qbt.QBError):
         code = exc.status if exc.status in (400, 404, 409, 415) else 502
         return JSONResponse(status_code=code, content={"ok": False, "error": exc.message})
+
+    def _remote() -> Any:
+        if remote is None:
+            raise HTTPException(501, "remote downloads need PyNaCl (pip install PyNaCl)")
+        return remote
+
+    if remote is not None:
+        from .remote.engine import RemoteError
+
+        @app.exception_handler(RemoteError)
+        async def remote_error_handler(request: Request, exc: RemoteError):
+            return JSONResponse(status_code=exc.status, content={"ok": False, "error": exc.message})
 
     @app.exception_handler(Aria2Error)
     async def aria2_error_handler(request: Request, exc: Aria2Error):
@@ -731,10 +816,33 @@ def create_app(cfg: Config) -> FastAPI:
                 options = dict(options, dir=folder)
         return options
 
+    async def _to_phone(target: str, uris: list[str], headers: dict, *, page: str = "",
+                        name: str = "", folder: str = "", paused: bool = False, source: str = "") -> dict:
+        r = _remote()
+        device = None if target in ("phone", "remote") else target
+        gids = []
+        for uri in uris:
+            if uri.startswith("magnet:") or uri.lower().split("?")[0].endswith(".torrent"):
+                raise HTTPException(400, "torrents cannot be sent to the phone yet")
+            gids.append(await r.add(device, url=uri, headers=headers, page=page,
+                                    name=name if len(uris) == 1 else "", folder=folder, start=not paused))
+        poller.poke()
+        store.add_event("info", f"Sent {os.path.basename(uris[0].split('?')[0]) or uris[0]}"
+                        + (f" (+{len(uris) - 1} more)" if len(uris) > 1 else "") + " to the phone",
+                        gids=gids, source=source or "manager")
+        return {"ok": True, "gids": gids, "count": len(gids), "existing": []}
+
     async def _add_uris(req: AddRequest) -> dict:
         uris = split_uris(req.uris, req.url)
         if not uris:
             raise HTTPException(400, "no URI given")
+        if req.target:
+            options = clean_options(req.options)
+            headers = _remote_headers(_header_dict(options.get("header")), None,
+                                      options.get("referer"), options.get("user-agent"))
+            return await _to_phone(req.target, uris, headers, page=options.get("referer", ""),
+                                   name=options.get("out", ""), folder=req.remoteFolder or "",
+                                   paused=req.paused)
         options = clean_options(req.options)
         # Torrents never use the VPN; for links it is chosen per download.
         net = options.pop(vpn_mod.CHOICE_KEY, "auto")
@@ -939,6 +1047,8 @@ def create_app(cfg: Config) -> FastAPI:
     async def download_detail(gid: str):
         # What the automatic actions did to it, for the detail's foot.
         triggers = engine.triggers_for(gid)
+        if remote_gid(gid):
+            return {**_remote().detail(gid), "triggers": triggers}
         if qbt.is_gid(gid):
             return {**await qb.detail(gid), "triggers": triggers}
         status = await rpc.tell_status(gid, DETAIL_KEYS)
@@ -990,7 +1100,9 @@ def create_app(cfg: Config) -> FastAPI:
 
     @app.post("/api/download/{gid}/pause")
     async def pause(gid: str, force: bool = False):
-        if qbt.is_gid(gid):
+        if remote_gid(gid):
+            await _remote().pause(gid)
+        elif qbt.is_gid(gid):
             await qb.pause(gid)
         else:
             await rpc.pause(gid, force=force)
@@ -999,7 +1111,9 @@ def create_app(cfg: Config) -> FastAPI:
 
     @app.post("/api/download/{gid}/resume")
     async def resume(gid: str):
-        if qbt.is_gid(gid):
+        if remote_gid(gid):
+            await _remote().resume(gid)
+        elif qbt.is_gid(gid):
             await qb.resume(gid)
         else:
             await rpc.unpause(gid)
@@ -1069,6 +1183,11 @@ def create_app(cfg: Config) -> FastAPI:
         aria2 never deletes anything itself, so without `delete_files` a removed
         download leaves its part file and `.aria2` control file on disk forever.
         """
+        if remote_gid(gid):
+            # Removed on the phone; with delete_files its file there goes too.
+            await _remote().remove(gid, delete_files)
+            poller.poke()
+            return {"ok": True}
         if qbt.is_gid(gid):
             # qBittorrent deletes its own files, and only its own.
             await qb.remove(gid, delete_files)
@@ -1112,7 +1231,14 @@ def create_app(cfg: Config) -> FastAPI:
 
         for gid in req.gids:
             try:
-                if qbt.is_gid(gid):
+                if remote_gid(gid):
+                    if req.action == "pause":
+                        await _remote().pause(gid)
+                    elif req.action == "resume":
+                        await _remote().resume(gid)
+                    else:
+                        await _remote().remove(gid, req.delete_files)
+                elif qbt.is_gid(gid):
                     if req.action == "pause":
                         await qb.pause(gid)
                     elif req.action == "resume":
@@ -1131,8 +1257,10 @@ def create_app(cfg: Config) -> FastAPI:
                 else:
                     await _remove_from_aria2(gid, force=req.force, purge=True)
                 done.append(gid)
-            except (Aria2Error, qbt.QBError) as exc:
-                failed.append({"gid": gid, "error": str(exc)})
+            except (Aria2Error, qbt.QBError, HTTPException) as exc:
+                failed.append({"gid": gid, "error": str(getattr(exc, "detail", exc))})
+            except Exception as exc:  # RemoteError
+                failed.append({"gid": gid, "error": getattr(exc, "message", str(exc))})
 
         poller.poke()
         verb = {"pause": "Paused", "resume": "Resumed", "remove": "Removed"}[req.action]
@@ -1155,6 +1283,7 @@ def create_app(cfg: Config) -> FastAPI:
 
     @app.post("/api/download/{gid}/options")
     async def set_download_options(gid: str, req: OptionsRequest):
+        _not_remote(gid)
         options = clean_options(req.options)
         if qbt.is_gid(gid):
             applied = await qb.set_options(gid, options)
@@ -1183,6 +1312,7 @@ def create_app(cfg: Config) -> FastAPI:
     async def set_position(gid: str, req: PositionRequest):
         if req.how not in ("POS_SET", "POS_CUR", "POS_END"):
             raise HTTPException(400, "how must be POS_SET, POS_CUR or POS_END")
+        _not_remote(gid)
         if qbt.is_gid(gid):
             position = await qb.move(gid, req.pos, req.how)
         else:
@@ -1192,6 +1322,7 @@ def create_app(cfg: Config) -> FastAPI:
 
     @app.post("/api/download/{gid}/select")
     async def select_files(gid: str, req: SelectFilesRequest):
+        _not_remote(gid)
         if qbt.is_gid(gid):
             await qb.select(gid, req.indices)
             poller.poke()
@@ -1205,6 +1336,7 @@ def create_app(cfg: Config) -> FastAPI:
 
     @app.post("/api/download/{gid}/files")
     async def set_file_priorities(gid: str, req: FilePrioritiesRequest):
+        _not_remote(gid)
         try:
             if qbt.is_gid(gid):
                 change = await qb.set_levels(gid, req.levels)
@@ -1221,8 +1353,50 @@ def create_app(cfg: Config) -> FastAPI:
         poller.poke()
         return {"ok": True, "changed": change}
 
+    def _not_remote(gid: str) -> None:
+        if remote_gid(gid):
+            raise HTTPException(400, "not available for a download on the phone")
+
+    # ---- the phone (remote/) ------------------------------------------------
+    @app.get("/api/remote")
+    async def remote_state():
+        return poller.extras["remote"]()
+
+    @app.post("/api/remote/pair")
+    async def remote_pair(req: PairRequest):
+        device = await _remote().pair(req.link)
+        poller.poke()
+        return {"ok": True, "device": device}
+
+    @app.delete("/api/remote/device/{device_id}")
+    async def remote_unpair(device_id: str):
+        await _remote().unpair(device_id)
+        poller.poke()
+        return {"ok": True}
+
+    @app.post("/api/download/{gid}/copy")
+    async def remote_copy(gid: str):
+        if not remote_gid(gid):
+            raise HTTPException(400, "only a download on the phone can be copied here")
+        result = await _remote().copy(gid)
+        poller.poke()
+        return result
+
+    @app.post("/api/download/{gid}/refresh")
+    async def remote_refresh(gid: str, req: RefreshRequest):
+        """A fresh link (and cookies) for a phone download the site refused."""
+        if not remote_gid(gid):
+            raise HTTPException(400, "only a download on the phone takes a fresh link")
+        await _remote().refresh(gid, req.url, _remote_headers(req.headers, req.cookie, req.referer, req.userAgent))
+        poller.poke()
+        return {"ok": True}
+
     @app.post("/api/download/{gid}/retry")
     async def retry(gid: str):
+        if remote_gid(gid):
+            await _remote().resume(gid)
+            poller.poke()
+            return {"ok": True, "detail": "asked the phone to try again"}
         detail = await (qb.retry(gid) if qbt.is_gid(gid) else engine._restart(gid))
         poller.poke()
         store.add_event("info", f"Retry {gid}: {detail}", gid=gid)
@@ -1869,6 +2043,15 @@ def create_app(cfg: Config) -> FastAPI:
         uris = split_uris(req.urls, req.url)
         if not uris:
             raise HTTPException(400, "no url given")
+        if req.target:
+            extra = req.headers if isinstance(req.headers, dict) else _header_dict(req.headers)
+            headers = _remote_headers(extra, req.cookie, req.referer, req.userAgent)
+            result = await _to_phone(req.target, uris, headers, page=req.referer or "",
+                                     name=os.path.basename((req.filename or "").strip()),
+                                     folder=req.remoteFolder or "", paused=req.paused,
+                                     source=req.source or "browser")
+            store.captured_at = time.time()
+            return result
 
         options = clean_options(req.options)
         net = options.pop(vpn_mod.CHOICE_KEY, "auto")

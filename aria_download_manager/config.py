@@ -99,6 +99,18 @@ DEFAULTS: dict[str, Any] = {
         "max_active_seeding": 3,
         "max_active": 5,
     },
+    # Downloads sent to a paired Android phone (remote/, docs/use-cases/
+    # remote-android-downloader.md). folder: where on the phone, relative to
+    # its download folder ("" = the phone's default). auto_copy: on the same
+    # network, copy what this computer sent there back here once it is done,
+    # into copy_dir ("" = the download folder).
+    "remote": {
+        "enabled": True,
+        "folder": "",
+        "auto_copy": True,
+        "copy_dir": "",
+        "connections": 8,
+    },
     # Desktop integration. float_windows: float the download dialog and the
     # DankBar detached window on niri / Hyprland (see compositor.py).
     "desktop": {

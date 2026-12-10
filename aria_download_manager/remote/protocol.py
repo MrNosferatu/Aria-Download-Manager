@@ -86,7 +86,7 @@ class Identity:
 # ---------------------------------------------------------------- envelopes
 def seal(me: Identity, peer_pk: bytes, kind: str, body: dict, *,
          seq: int | None, eph: bool = False, msg_id: str | None = None,
-         box: Box | None = None) -> dict:
+         box: Box | None = None, with_pk: bool = False) -> dict:
     """Encrypt a payload into an envelope for ``peer_pk``.
 
     The envelope's routing fields (id, seq, eph, from, to) are repeated inside
@@ -102,7 +102,20 @@ def seal(me: Identity, peer_pk: bytes, kind: str, body: dict, *,
            "nonce": b64(nonce), "box": b64(sealed)}
     if seq is not None:
         env["seq"] = seq
+    if with_pk:
+        # Only pairing needs it: the phone cannot open a box from a key it
+        # does not know yet. device_id(pk) must equal "from".
+        env["pk"] = b64(me.pk)
     return env
+
+
+def sender_pk(env: dict) -> bytes | None:
+    """The sender's key carried by a pairing envelope, if it matches "from"."""
+    try:
+        pk = unb64(env["pk"])
+    except (KeyError, ValueError, TypeError):
+        return None
+    return pk if len(pk) == 32 and device_id(pk) == env.get("from") else None
 
 
 def open_envelope(me: Identity, peer_pk: bytes, env: dict, box: Box | None = None) -> dict:
@@ -148,13 +161,15 @@ class Channel:
         self._seen_set: set[str] = set()
 
     # ---- sending ------------------------------------------------------------
-    def send(self, kind: str, body: dict | None = None, *, eph: bool = False) -> dict:
+    def send(self, kind: str, body: dict | None = None, *, eph: bool = False,
+             with_pk: bool = False) -> dict:
         """An envelope to put on the wire. Non-ephemeral ones are kept until acked."""
         seq = None
         if not eph:
             self.out_seq += 1
             seq = self.out_seq
-        env = seal(self.me, self.peer_pk, kind, body or {}, seq=seq, eph=eph, box=self._box)
+        env = seal(self.me, self.peer_pk, kind, body or {}, seq=seq, eph=eph, box=self._box,
+                   with_pk=with_pk)
         if not eph:
             self.unacked[env["id"]] = env
         return env
