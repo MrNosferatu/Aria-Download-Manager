@@ -53,8 +53,61 @@ Column {
         urisField.text = text
     }
 
-    Component.onCompleted: loadFolders("", "")
-    onServiceChanged: loadFolders("", "")
+    Component.onCompleted: {
+        loadFolders("", "")
+        loadPhones()
+    }
+    onServiceChanged: {
+        loadFolders("", "")
+        loadPhones()
+    }
+    onVisibleChanged: if (visible)
+                          loadPhones()
+
+    // ---- where it downloads: this computer or a paired phone -----------------
+    //: Paired phones; the row shows only when there is one. `target` starts on
+    //: the manager's "Send downloads to": "local" this computer, else a phone id.
+    property var phones: []
+    property string target: "local"
+    readonly property bool toPhone: target !== "local" && phones.some(p => p.id === target)
+
+    function loadPhones() {
+        if (!service)
+            return
+        service.get("/api/remote", (data, error) => {
+            const paired = (!error && data ? data.devices || [] : []).filter(d => d.paired)
+            service.get("/api/remote/settings", (set, err) => {
+                const sendTo = !err && set ? set.send_to || "" : ""
+                const start = sendTo === "phone" && paired.length === 1 ? paired[0].id : sendTo
+                panel.phones = paired
+                panel.target = paired.some(p => p.id === start) ? start : "local"
+            })
+        })
+    }
+
+    //: Straight to the phone: no check or review, the phone fetches each link
+    //: itself (a torrent's files all of it). One download per link.
+    function sendToPhone(uris) {
+        const phone = phones.find(p => p.id === target)
+        let left = uris.length, failed = 0
+        for (const u of uris) {
+            service.request("POST", "/api/downloads", {
+                                "url": u,
+                                "target": target,
+                                "paused": panel.paused,
+                                "options": optionsPayload()
+                            }, (data, error) => {
+                                if (error) {
+                                    failed++
+                                    panel.service.showFailure("Couldn't send " + Fmt.shortLink(u), error)
+                                }
+                                if (--left === 0 && failed < uris.length)
+                                    panel.service.notice("Sent " + (uris.length - failed) + " to " + ((phone && phone.name) || "the phone"))
+                            })
+        }
+        urisField.text = ""
+        panel.submitted()
+    }
 
     // ---- types and folders (board 5) ---------------------------------------
     //: A link's own file name, from its URL.
@@ -241,6 +294,13 @@ Column {
             ToastService.showError("Nothing to add", "Paste a link, or give a torrent file under Advanced.")
             return
         }
+        if (toPhone) {
+            if (torrent)
+                ToastService.showError("Not on the phone", "A torrent file stays on this computer: the phone needs a link (a magnet works).")
+            if (uris.length)
+                sendToPhone(uris)
+            return
+        }
         const positionText = positionField.text.trim()
         formPosition = positionText === "" ? null : Number(positionText)
         formOptions = optionsPayload()
@@ -313,6 +373,7 @@ Column {
         }
         const addHeldLinks = list => hold(list, done => service.request("POST", "/api/downloads", {
                                                                           "uris": list,
+                                                                          "target": "local",
                                                                           "options": Object.assign({}, formOptions, {
                                                                                                        "pause-metadata": "true"
                                                                                                    }),
@@ -490,6 +551,7 @@ Column {
                 own["out"] = name
             service.request("POST", "/api/downloads", {
                                 "uris": entry.mirrors || [entry.url],
+                                "target": "local",
                                 "options": own,
                                 "position": formPosition === null ? null : formPosition + index,
                                 "paused": later || panel.paused,
@@ -807,10 +869,85 @@ Column {
             }
         }
 
+        // ---- where: this computer or a paired phone ----
+        Column {
+            width: parent.width
+            visible: panel.phones.length > 0
+            spacing: 6
+
+            FieldLabel {
+                text: "Download on"
+            }
+
+            Flow {
+                width: parent.width
+                spacing: 8
+
+                Repeater {
+                    model: [{"id": "local", "name": "This computer", "icon": "computer"}].concat(
+                               panel.phones.map(p => ({"id": p.id, "name": p.name || "Phone", "icon": "smartphone"})))
+
+                    Rectangle {
+                        id: whereChip
+
+                        required property var modelData
+                        readonly property bool selected: panel.target === modelData.id
+
+                        width: whereRow.implicitWidth + 22
+                        height: 34
+                        radius: 17
+                        color: selected ? Theme.primaryContainer : (whereArea.containsMouse ? Theme.withAlpha(Theme.surfaceText, 0.06) : "transparent")
+                        border.width: selected ? 0 : 1
+                        border.color: Theme.outlineVariant
+
+                        Row {
+                            id: whereRow
+
+                            anchors.centerIn: parent
+                            spacing: 6
+
+                            DankIcon {
+                                anchors.verticalCenter: parent.verticalCenter
+                                name: whereChip.modelData.icon
+                                size: 16
+                                color: whereChip.selected ? Theme.onPrimaryContainer : Theme.surfaceVariantText
+                            }
+
+                            StyledText {
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: whereChip.modelData.name
+                                font.pixelSize: Theme.fontSizeSmall + 1
+                                font.weight: whereChip.selected ? Font.DemiBold : Font.Medium
+                                color: whereChip.selected ? Theme.onPrimaryContainer : Theme.surfaceText
+                            }
+                        }
+
+                        MouseArea {
+                            id: whereArea
+
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: panel.target = whereChip.modelData.id
+                        }
+                    }
+                }
+            }
+
+            StyledText {
+                width: parent.width
+                visible: panel.toPhone
+                wrapMode: Text.WordWrap
+                text: "The phone fetches each link itself, into its download folder; finished files come back here on the same network."
+                font.pixelSize: Theme.fontSizeSmall - 1
+                color: Theme.surfaceVariantText
+            }
+        }
+
         // ---- simple: the folder as one tap ----
         Column {
             width: parent.width
-            visible: !panel.advanced
+            visible: !panel.advanced && !panel.toPhone
             spacing: 6
 
             FieldLabel {
@@ -1108,8 +1245,8 @@ Column {
             PillButton {
                 size: 40
                 kind: "filled"
-                text: "Check links"
-                trailingIcon: "arrow_forward"
+                text: panel.toPhone ? "Send to phone" : "Check links"
+                trailingIcon: panel.toPhone ? "send" : "arrow_forward"
                 onClicked: panel.submit()
             }
         }

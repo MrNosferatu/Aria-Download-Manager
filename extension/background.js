@@ -593,8 +593,9 @@ async function routeTargets() {
     const sendTo = (await request('/api/remote/settings')).send_to || '';
     const phones = (remote.devices || []).filter((d) => d.paired);
     const onlyPhone = sendTo === 'phone' && phones.length === 1 ? phones[0].id : sendTo;
+    // Only while a phone is paired; "this computer" only while one is the default.
     const out = phones.filter((d) => d.id !== onlyPhone).map((d) => ({ id: d.id, name: d.name || 'the phone' }));
-    if (onlyPhone) out.unshift({ id: 'local', name: 'this computer' });
+    if (phones.some((d) => d.id === onlyPhone)) out.unshift({ id: 'local', name: 'this computer' });
     return out;
   } catch {
     return [];
