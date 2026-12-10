@@ -50,6 +50,15 @@ ETA_INFINITE = 8640000
 #: reads 0 as unlimited; 1 KiB/s is the lowest its own UI can express.
 UPLOAD_FLOOR = 1024
 
+#: qBittorrent's own queue, which aria2's max-concurrent-downloads does not
+#: reach. UI option key -> (key under "torrent:" in the config, qBittorrent
+#: preference). 0 = unlimited (qBittorrent's -1).
+QUEUE_OPTIONS = {
+    "torrent-max-active-downloads": ("max_active_downloads", "max_active_downloads"),
+    "torrent-max-active-seeding": ("max_active_seeding", "max_active_uploads"),
+    "torrent-max-active": ("max_active", "max_active_torrents"),
+}
+
 #: Pseudo-options the UIs read and write for a qBittorrent torrent.
 SEQUENTIAL = "sequential-download"
 FIRST_LAST = "first-last-piece-first"
@@ -722,7 +731,58 @@ class QBEngine:
         if folder:
             prefs["save_path"] = folder
         prefs.update(self._seeding_prefs())
+        prefs.update(self._queue_prefs())
         await self.client.set_preferences(prefs)
+
+    # ---- queue: how many torrents are active at once ---------------------
+    def _queue_value(self, name: str) -> int:
+        torrent = self.cfg.get("torrent", {})
+        value = torrent.get(name, 0) if isinstance(torrent, dict) else 0
+        try:
+            return max(0, int(str(value).strip() or 0))
+        except ValueError:
+            return 0
+
+    def queue_options(self) -> dict[str, str]:
+        """The queue limits as the settings UIs see them (strings, 0 = unlimited)."""
+        return {key: str(self._queue_value(name)) for key, (name, _) in QUEUE_OPTIONS.items()}
+
+    def _queue_prefs(self) -> dict:
+        prefs: dict[str, Any] = {
+            "queueing_enabled": True,
+            # Otherwise a stalled torrent stops counting and one more starts,
+            # so more than the limit can be active.
+            "dont_count_slow_torrents": False,
+        }
+        for name, pref in QUEUE_OPTIONS.values():
+            n = self._queue_value(name)
+            prefs[pref] = n if n > 0 else -1
+        return prefs
+
+    async def set_queue_limits(self, options: dict) -> dict[str, str]:
+        """Save the queue limits found in ``options`` and apply them live.
+
+        Returns the ones taken, as strings. Raises ValueError on a bad number."""
+        taken: dict[str, int] = {}
+        for key, (name, _) in QUEUE_OPTIONS.items():
+            if key in options:
+                try:
+                    n = int(str(options[key]).strip())
+                except ValueError:
+                    raise ValueError(f"{key}: not a whole number: {options[key]!r}") from None
+                if n < 0:
+                    raise ValueError(f"{key}: must be 0 (unlimited) or more")
+                taken[name] = n
+        if not taken:
+            return {}
+        for holder in (self.cfg.data, self.cfg._user):
+            if not isinstance(holder.get("torrent"), dict):
+                holder["torrent"] = {}
+            holder["torrent"].update(taken)
+        self.cfg.save()
+        if self.ready:
+            await self.client.set_preferences(self._queue_prefs())
+        return {key: str(taken[name]) for key, (name, _) in QUEUE_OPTIONS.items() if name in taken}
 
     def _seeding_prefs(self) -> dict:
         if self.download_only:

@@ -92,6 +92,12 @@ DEFAULTS: dict[str, Any] = {
         # Which engine downloads torrents: auto (qBittorrent when qbittorrent-nox
         # is installed, else aria2c), qbittorrent, or aria2.
         "engine": "auto",
+        # qBittorrent only (aria2c's torrents follow max-concurrent-downloads):
+        # how many torrents download, seed, and are active in total at once.
+        # 0 = unlimited. The defaults are qBittorrent's own.
+        "max_active_downloads": 3,
+        "max_active_seeding": 3,
+        "max_active": 5,
     },
     # Desktop integration. float_windows: float the download dialog and the
     # DankBar detached window on niri / Hyprland (see compositor.py).

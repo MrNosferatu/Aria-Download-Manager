@@ -1331,6 +1331,7 @@ def create_app(cfg: Config) -> FastAPI:
         if download_only.enabled:
             # Live it is held at the floor; show what applies once this is off.
             options["max-overall-upload-limit"] = download_only.configured_upload_limit()
+        options.update(qb.queue_options())
         return options
 
     @app.post("/api/global/options")
@@ -1340,12 +1341,28 @@ def create_app(cfg: Config) -> FastAPI:
             raise HTTPException(400, "no options given")
         # Not an aria2 option: it must never reach aria2c's command line.
         wanted = options.pop(seeding.KEY, None)
+        # qBittorrent's queue limits: the manager's own, never aria2 options.
+        queue = {k: options.pop(k) for k in list(options) if k in qbt.QUEUE_OPTIONS}
+        queue_applied: dict[str, str] = {}
+        if queue:
+            try:
+                queue_applied = await qb.set_queue_limits(queue)
+            except ValueError as exc:
+                raise HTTPException(400, str(exc)) from None
+            except qbt.QBError as exc:
+                # Saved already; qBittorrent picks it up when it next starts.
+                store.add_event("warn", f"qBittorrent did not take the new queue limits: {exc}")
+                queue_applied = {k: str(v) for k, v in queue.items()}
         if wanted is not None and seeding.truthy(wanted) != download_only.enabled:
             await download_only.set(seeding.truthy(wanted))
             await qb.set_download_only()
         if not options:
+            applied = dict(queue_applied)
+            if wanted is not None:
+                applied[seeding.KEY] = wanted
+            store.add_event("info", "Global options updated: " + ", ".join(applied))
             poller.poke()
-            return {"ok": True, "applied": {seeding.KEY: wanted}, "pending": {}}
+            return {"ok": True, "applied": applied, "pending": {}}
         held = download_only.enabled and "max-overall-upload-limit" in options
         live_options = dict(options)
         if held:
@@ -1384,6 +1401,7 @@ def create_app(cfg: Config) -> FastAPI:
 
         if wanted is not None:
             applied[seeding.KEY] = wanted
+        applied.update(queue_applied)
         note = "Global options updated: " + ", ".join(applied) if applied else ""
         if pending:
             note = (note + "; " if note else "") + (

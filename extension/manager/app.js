@@ -1669,6 +1669,9 @@ const OPTION_GROUPS = [
   ]],
   ['BitTorrent', [
     ['download-only', 'Download only, never seed', 'bool', 'Never seed. While a torrent downloads it uploads at most 1 B/s, and it stops the moment it finishes. Overrides the upload limit.'],
+    ['torrent-max-active-downloads', 'Torrents downloading at once', 'number', 'qBittorrent only; the rest wait queued. 0 = unlimited.'],
+    ['torrent-max-active-seeding', 'Torrents seeding at once', 'number', 'qBittorrent only. 0 = unlimited.'],
+    ['torrent-max-active', 'Torrents active in total', 'number', 'qBittorrent only: downloading and seeding together. 0 = unlimited.'],
     ['follow-torrent', 'Start downloaded torrents automatically', 'bool'],
     ['bt-max-peers', 'Peers per torrent', 'number'],
     ['seed-ratio', 'Seed until this ratio', 'text'],

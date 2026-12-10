@@ -347,6 +347,33 @@ async def test_e2e(tmp_dir: Path) -> None:
             check("global download limit mirrored", prefs.get("dl_limit") == 2 * 1024 ** 2,
                   str(prefs.get("dl_limit")))
 
+            # ---- qBittorrent's own queue limits -------------------------------------
+            prefs = await app.state.qb.client.preferences()
+            check("queue limits applied at start (defaults 3/3/5, stalled ones count)",
+                  prefs.get("queueing_enabled") and prefs.get("max_active_downloads") == 3
+                  and prefs.get("max_active_uploads") == 3 and prefs.get("max_active_torrents") == 5
+                  and prefs.get("dont_count_slow_torrents") is False, str(prefs.get("max_active_downloads")))
+            status, body = await call("POST", "/api/global/options", {"options": {
+                "torrent-max-active-downloads": "1", "torrent-max-active-seeding": "0",
+                "torrent-max-active": "4"}})
+            prefs = await app.state.qb.client.preferences()
+            check("queue limits set live, 0 = unlimited",
+                  status == 200 and prefs.get("max_active_downloads") == 1
+                  and prefs.get("max_active_uploads") == -1 and prefs.get("max_active_torrents") == 4,
+                  str(body))
+            check("queue limits never reach aria2",
+                  not any(k.startswith("torrent-max-active") for k in _fake.global_options), "")
+            saved = yaml.safe_load(config_path.read_text()) or {}
+            check("queue limits saved under torrent:",
+                  (saved.get("torrent") or {}).get("max_active_downloads") == 1
+                  and "torrent-max-active" not in ((saved.get("aria2") or {}).get("options") or {}), str(saved.get("torrent")))
+            status, opts = await call("GET", "/api/global/options")
+            check("queue limits shown with the global options",
+                  opts.get("torrent-max-active-downloads") == "1" and opts.get("torrent-max-active-seeding") == "0",
+                  str(opts.get("torrent-max-active")))
+            status, _ = await call("POST", "/api/global/options", {"options": {"torrent-max-active": "x"}})
+            check("a bad queue limit is refused", status == 400, str(status))
+
             # ---- the session pause, and pause all by kind ----------------------------
             async def qb_status(h):
                 found = await app.state.qb.client.torrents([h])

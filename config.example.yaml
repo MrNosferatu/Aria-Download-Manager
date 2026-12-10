@@ -136,9 +136,17 @@ history:
 #   qbittorrent - always qBittorrent
 #   aria2       - aria2c, as before
 # If qBittorrent cannot be started, torrents fall back to aria2c.
+#
+# max_active_*: qBittorrent's queue (aria2c's torrents follow
+# max-concurrent-downloads instead). How many torrents download at once, seed
+# at once, and are active in total; the rest wait queued. 0 = unlimited.
+# Stalled torrents count too. Also in Settings → BitTorrent.
 torrent:
   download_only: false
   engine: auto
+  max_active_downloads: 3
+  max_active_seeding: 3
+  max_active: 5
 
 # ---------------------------------------------------------------------------
 # Desktop. float_windows: on niri and Hyprland, float the extension's download

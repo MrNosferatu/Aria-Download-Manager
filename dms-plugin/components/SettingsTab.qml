@@ -77,7 +77,7 @@ Item {
         },
         {
             "title": "BitTorrent",
-            "options": [["download-only", "Download only, never seed", "bool"], ["follow-torrent", "Start downloaded torrents automatically", "bool"], ["bt-max-peers", "Peers per torrent", "number"], ["seed-ratio", "Seed until this ratio", "text"], ["seed-time", "Seed for this long (min)", "text"], ["enable-dht", "Use DHT", "bool"], ["bt-max-open-files", "Open files at once", "number"]]
+            "options": [["download-only", "Download only, never seed", "bool"], ["torrent-max-active-downloads", "Torrents downloading at once (0 = no limit)", "number"], ["torrent-max-active-seeding", "Torrents seeding at once (0 = no limit)", "number"], ["torrent-max-active", "Torrents active in total (0 = no limit)", "number"], ["follow-torrent", "Start downloaded torrents automatically", "bool"], ["bt-max-peers", "Peers per torrent", "number"], ["seed-ratio", "Seed until this ratio", "text"], ["seed-time", "Seed for this long (min)", "text"], ["enable-dht", "Use DHT", "bool"], ["bt-max-open-files", "Open files at once", "number"]]
         }
     ]
 
