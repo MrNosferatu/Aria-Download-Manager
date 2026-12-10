@@ -1410,6 +1410,12 @@ function openAdd() {
   $('#add-download-only').checked = Boolean(S.state?.torrent?.downloadOnly);
   S.addTarget = '';
   renderAddTarget();
+  // Starts where downloads go: the manager's "Send downloads to".
+  api('/api/remote/settings').then((set) => {
+    const phones = pairedPhones();
+    const to = set.send_to === 'phone' && phones.length === 1 ? phones[0].id : set.send_to || '';
+    if (phones.some((d) => d.id === to)) { S.addTarget = to; renderAddTarget(); }
+  }).catch(() => {});
   S.addChoice = '';
   S.addOverrides = {};
   S.addVpn = 'auto';
@@ -1440,7 +1446,7 @@ function renderAddTarget() {
   }));
   const phone = phones.find((d) => d.id === S.addTarget);
   $('#add-target-hint').textContent = !phone ? ''
-    : `${phone.name} is ${LINK_WORDS[phone.link] || phone.link}. Links only: torrents stay here.`;
+    : `${phone.name} is ${LINK_WORDS[phone.link] || phone.link}. Links and magnets; torrent files stay here.`;
   // Folders, the VPN and aria2's own options are this computer's.
   for (const sel of ['.add-saveto:not(#add-target-field)', '#add-where', '.grid2']) {
     document.querySelectorAll(`#add-dialog ${sel}`).forEach((el) => { el.classList.toggle('phone-hidden', Boolean(phone)); });
@@ -1713,7 +1719,7 @@ async function submitAdd() {
       else if (choice) options.dir = choice;
       added = await api('/api/downloads', {
         method: 'POST',
-        body: { uris, options, position, paused, mirrors: true },
+        body: { uris, options, position, paused, mirrors: true, target: 'local' },
       });
     } else {
       // One request per destination: a link's own folder, its type's under
@@ -1732,7 +1738,8 @@ async function submitAdd() {
         const own = { ...options };
         if (key === 'auto' || key === 'torrent') own['auto-route'] = 'true';
         else if (key.slice(4)) own.dir = key.slice(4);
-        const out = await api('/api/downloads', { method: 'POST', body: { uris: list, options: own, position, paused } });
+        // "This computer", said outright: the default may be the phone.
+        const out = await api('/api/downloads', { method: 'POST', body: { uris: list, options: own, position, paused, target: 'local' } });
         gids.push(...(out?.gids || []));
       }
       added = { gids };
@@ -1801,8 +1808,7 @@ async function loadPhoneSettings() {
     $('#phone-copydir').value = set.copy_dir || '';
     $('#phone-folder').value = set.folder || '';
     // The same setting the extension's Settings page shows (remote.send_to).
-    const remote = await api('/api/remote');
-    const phones = (remote.devices || []).filter((d) => d.paired);
+    const phones = pairedPhones();
     const select = $('#phone-sendto');
     const current = set.send_to || '';
     select.replaceChildren(new Option('This computer', ''),

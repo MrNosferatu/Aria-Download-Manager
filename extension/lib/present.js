@@ -4,15 +4,23 @@
    manager page cannot load lib/common.js, whose `api` its app.js already has. */
 'use strict';
 
-//: "48 s", "3 min", "2 h 5 min" — how long, in words a glance can take in.
+//: "48 s", "3 min", "2 h 5 min", "3 d 4 h", "over a month" — how long, in
+//: words a glance can take in. The widget's Fmt.eta says the same.
 function humanEta(seconds) {
   const s = Math.round(Number(seconds));
   if (!Number.isFinite(s) || s < 0) return '';
   if (s < 60) return `${s} s`;
   if (s < 3600) return `${Math.round(s / 60)} min`;
-  const h = Math.floor(s / 3600);
-  const m = Math.round((s % 3600) / 60);
-  return m ? `${h} h ${m} min` : `${h} h`;
+  if (s < 86400) {
+    const h = Math.floor(s / 3600);
+    const m = Math.round((s % 3600) / 60);
+    return m ? `${h} h ${m} min` : `${h} h`;
+  }
+  // At a stalled speed the arithmetic runs to years: past a month it says so.
+  if (s >= 30 * 86400) return 'over a month';
+  const d = Math.floor(s / 86400);
+  const h = Math.round((s % 86400) / 3600);
+  return h ? `${d} d ${h} h` : `${d} d`;
 }
 
 //: The running downloads summed up: bytes done of the total, and the time left

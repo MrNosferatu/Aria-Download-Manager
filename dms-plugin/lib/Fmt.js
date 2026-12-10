@@ -25,14 +25,20 @@ function speed(n) {
 function eta(seconds) {
     if (seconds === null || seconds === undefined || seconds < 0)
         return "—"
+    // The same words as the manager page (extension/lib/present.js humanEta).
     var s = Math.round(seconds)
     if (s < 60)
-        return s + "s"
+        return s + " s"
     if (s < 3600)
-        return Math.floor(s / 60) + "m " + (s % 60) + "s"
-    if (s < 86400)
-        return Math.floor(s / 3600) + "h " + Math.floor((s % 3600) / 60) + "m"
-    return Math.floor(s / 86400) + "d " + Math.floor((s % 86400) / 3600) + "h"
+        return Math.round(s / 60) + " min"
+    if (s < 86400) {
+        var m = Math.round((s % 3600) / 60)
+        return Math.floor(s / 3600) + " h" + (m ? " " + m + " min" : "")
+    }
+    if (s >= 30 * 86400)
+        return "over a month"
+    var h = Math.round((s % 86400) / 3600)
+    return Math.floor(s / 86400) + " d" + (h ? " " + h + " h" : "")
 }
 
 function time(ts) {

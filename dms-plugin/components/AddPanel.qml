@@ -89,13 +89,17 @@ Column {
     //: itself (a torrent's files all of it). One download per link.
     function sendToPhone(uris) {
         const phone = phones.find(p => p.id === target)
+        // A name given under Advanced is one file's: not every link's.
+        const options = optionsPayload()
+        if (uris.length > 1)
+            delete options["out"]
         let left = uris.length, failed = 0
         for (const u of uris) {
             service.request("POST", "/api/downloads", {
                                 "url": u,
                                 "target": target,
                                 "paused": panel.paused,
-                                "options": optionsPayload()
+                                "options": options
                             }, (data, error) => {
                                 if (error) {
                                     failed++

@@ -944,7 +944,7 @@ api.runtime.onMessage.addListener((message, sender, sendResponse) => {
       }
       case 'setSendTo': {
         try {
-          const reply = await request('/api/remote/settings', { send_to: msg.sendTo || '' });
+          const reply = await request('/api/remote/settings', { send_to: message.sendTo || '' });
           sendResponse({ ok: true, sendTo: reply.send_to || '' });
           buildMenus();
         } catch (err) {
