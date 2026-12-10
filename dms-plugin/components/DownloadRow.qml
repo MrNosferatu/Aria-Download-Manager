@@ -37,6 +37,14 @@ Rectangle {
     //: a half-written part file, so cancelling it just takes that with it.
     property bool confirmingRemove: false
 
+    //: Set a moment after the row is made; until then the bar does not animate.
+    property bool settled: false
+    Timer {
+        interval: 250
+        running: true
+        onTriggered: row.settled = true
+    }
+
     readonly property bool finished: status === "complete"
 
     //: Still in flight — cancelling it is a different act from deleting a
@@ -894,7 +902,12 @@ Rectangle {
                     radius: parent.radius
                     color: row.barColor
 
+                    //: Off while the row is new: a row scrolled into view (the list
+                    //: makes them as they show) is drawn where it is, not
+                    //: slid up from 0 as if it were downloading that fast.
                     Behavior on width {
+                        enabled: row.settled
+
                         NumberAnimation {
                             duration: Theme.shortDuration
                             easing.type: Theme.standardEasing

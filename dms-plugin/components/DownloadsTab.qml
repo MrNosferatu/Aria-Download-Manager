@@ -229,16 +229,63 @@ Item {
     //: the plugin's settings, like the Settings tab's mode, so the list opens
     //: the way it was left. The manager stamps addedAt / finishedAt on every
     //: row, since aria2 itself keeps no timestamps.
-    readonly property var sortFields: ["queue", "added", "finished", "name"]
-    readonly property var sortLabels: ["Queue order", "Date added", "Date completed", "Name"]
+    //: The same choices, in the same order, as the manager page's Sort.
+    readonly property var sortFields: ["queue", "added", "finished", "name", "size", "progress", "down", "up", "eta"]
+    readonly property var sortLabels: ["Queue order", "Date added", "Date completed", "Name", "Size", "Progress",
+        "Download speed", "Upload speed", "Time left"]
     //: Each field starts the way people expect it: the queue from the front,
     //: dates newest first, names A to Z.
     readonly property var sortDefaultDesc: ({
             "queue": false,
             "added": true,
             "finished": true,
-            "name": false
+            "name": false,
+            "size": true,
+            "progress": true,
+            "down": true,
+            "up": true,
+            "eta": false
         })
+
+    //: Which way it runs, in words: [this way, the other way].
+    function sortWords(field, desc) {
+        const w = ({
+                       "queue": ["Front of the queue first", "Back of the queue first"],
+                       "name": ["A to Z", "Z to A"],
+                       "size": ["Smallest first", "Largest first"],
+                       "progress": ["Least done first", "Most done first"],
+                       "down": ["Slowest first", "Fastest first"],
+                       "up": ["Slowest first", "Fastest first"],
+                       "eta": ["Soonest done first", "Longest left first"]
+                   })[field] || ["Oldest first", "Newest first"]
+        return desc ? w[1] : w[0]
+    }
+
+    //: What a row is ordered by; null (nothing to order by) sinks to the end.
+    function liveValue(d, field) {
+        switch (field) {
+        case "added": return d.addedAt === undefined ? null : d.addedAt
+        case "finished": return d.finishedAt === undefined ? null : d.finishedAt
+        case "size": return d.total || null
+        case "progress": return d.progress || 0
+        case "down": return d.downloadSpeed || 0
+        case "up": return d.uploadSpeed || 0
+        case "eta": return d.status === "active" && d.eta > 0 ? d.eta : null
+        }
+        return null
+    }
+
+    function pastValue(e, field) {
+        switch (field) {
+        case "added": return e.added_at || e.first_seen || null
+        case "finished": return e.finished_at || e.first_seen || null
+        case "size": return e.total || e.completed || null
+        case "progress": return e.status === "error" && e.total ? 100 * (e.completed || 0) / e.total : 100
+        case "down":
+        case "up": return 0
+        }
+        return null
+    }
 
     //: Names as people read them: "Episode 2" before "Episode 10", case aside.
     //: (Done by hand: Qt's localeCompare ignores the "numeric" option.)
@@ -316,11 +363,10 @@ Item {
         } else if (sortField === "name") {
             list.sort((a, b) => dir * compareNames(a.name, b.name) || byQueue(a, b))
         } else {
-            const key = sortField === "added" ? "addedAt" : "finishedAt"
             list.sort((a, b) => {
                 // Nothing to order by (not finished yet) sinks to the end
                 // either way, in queue order, rather than flipping to the top.
-                const x = a[key], y = b[key]
+                const x = liveValue(a, sortField), y = liveValue(b, sortField)
                 const xNone = x === undefined || x === null
                 const yNone = y === undefined || y === null
                 if (xNone || yNone)
@@ -355,14 +401,12 @@ Item {
             items.sort((a, b) => dir * compareNames(a.name, b.name))
             next = items.map(i => i.id)
         } else {
-            const live = sortField === "added" ? "addedAt" : "finishedAt"
-            const old = sortField === "added" ? "added_at" : "finished_at"
             const items = list.map(d => ({
                                              "id": d.gid,
-                                             "at": d[live]
+                                             "at": liveValue(d, sortField)
                                          })).concat(past.map(e => ({
                                                                        "id": "h:" + e.key,
-                                                                       "at": e[old] || e.first_seen
+                                                                       "at": pastValue(e, sortField)
                                                                    })))
             items.sort((a, b) => {
                 const xNone = a.at === undefined || a.at === null
@@ -492,7 +536,12 @@ Item {
                     "queue": "Queue",
                     "added": tab.sortDesc ? "Newest" : "Oldest",
                     "finished": tab.sortDesc ? "Newest" : "Oldest",
-                    "name": tab.sortDesc ? "Z–A" : "A–Z"
+                    "name": tab.sortDesc ? "Z–A" : "A–Z",
+                    "size": "Size",
+                    "progress": "Progress",
+                    "down": "↓ Speed",
+                    "up": "↑ Speed",
+                    "eta": "Time left"
                 })
 
             visible: searchRow.tools
@@ -526,9 +575,7 @@ Item {
                              })
                     out.push({
                                  "icon": tab.sortDesc ? "arrow_upward" : "arrow_downward",
-                                 "text": tab.sortField === "queue" ? (tab.sortDesc ? "Front of the queue first" : "Back of the queue first")
-                                                                   : tab.sortField === "name" ? (tab.sortDesc ? "A to Z" : "Z to A")
-                                                                   : (tab.sortDesc ? "Oldest first" : "Newest first")
+                                 "text": tab.sortWords(tab.sortField, !tab.sortDesc)
                              })
                     return out
                 }

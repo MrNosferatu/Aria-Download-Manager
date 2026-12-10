@@ -491,12 +491,13 @@ function visibleDownloads() {
     // they finished, whichever way the queue itself is turned.
     all.sort((a, b) => (isFinished(a) - isFinished(b))
       || (isFinished(a) ? (b.finishedAt ?? 0) - (a.finishedAt ?? 0) : dir * byQueue(a, b)));
+  } else if (S.sort === 'name') {
+    all.sort((a, b) => dir * naturalName.compare(a.name || '', b.name || '') || byQueue(a, b));
   } else {
-    const key = S.sort === 'added' ? 'addedAt' : 'finishedAt';
     all.sort((a, b) => {
       // Nothing to order by (not finished yet) sinks to the end either way,
       // in queue order, rather than flipping to the top when reversed.
-      const x = a[key], y = b[key];
+      const x = liveValue(a, S.sort), y = liveValue(b, S.sort);
       if (x == null || y == null) return (x == null) - (y == null) || byQueue(a, b);
       return dir * (x - y) || byQueue(a, b);
     });
@@ -540,15 +541,16 @@ function visiblePast() {
    one order with CSS: everything finished by date, newest first, after the
    queue; or, sorted by a date, everything by that date. */
 function listOrder(list, past) {
-  const added = S.sort === 'added';
+  const queue = S.sort === 'queue';
   const rows = [
-    ...list.map((d) => ({ id: d.gid, at: added ? d.addedAt : d.finishedAt, done: isFinished(d) })),
-    ...past.map((e) => ({ id: `h:${e.key}`, at: (added ? e.added_at : e.finished_at) ?? e.first_seen, done: true })),
+    ...list.map((d) => ({ id: d.gid, name: d.name || d.gid, at: liveValue(d, queue ? 'finished' : S.sort), done: isFinished(d) })),
+    ...past.map((e) => ({ id: `h:${e.key}`, name: e.name || e.key, at: pastValue(e, queue ? 'finished' : S.sort), done: true })),
   ];
-  if (S.sort === 'queue') {
+  if (queue) {
     return [...rows.filter((r) => !r.done), ...rows.filter((r) => r.done).sort((a, b) => (b.at ?? 0) - (a.at ?? 0))];
   }
   const dir = S.sortDesc ? -1 : 1;
+  if (S.sort === 'name') return rows.sort((a, b) => dir * naturalName.compare(a.name, b.name));
   return rows.sort((a, b) => (a.at == null || b.at == null ? (a.at == null) - (b.at == null) : dir * (a.at - b.at)));
 }
 
@@ -746,7 +748,18 @@ function updateRow(row, dl) {
   if (r.badges._html !== tagHtml) { r.badges.innerHTML = tagHtml; r.badges._html = tagHtml; }
   r.figure.textContent = dl.status === 'complete' ? '' : dl.status === 'waiting' ? '' : `${Math.floor(dl.progress || 0)}%`;
 
-  r.fill.style.width = `${dl.isMetadata ? 30 : dl.progress}%`;
+  // A row's first width is where it is, not a slide from 0 (the transition is
+  // for progress the row shows happening).
+  const width = `${dl.isMetadata ? 30 : dl.progress}%`;
+  if (!r.drawn) {
+    r.fill.style.transition = 'none';
+    r.fill.style.width = width;
+    void r.fill.offsetWidth;
+    r.fill.style.transition = '';
+    r.drawn = true;
+  } else {
+    r.fill.style.width = width;
+  }
   r.pick.hidden = !S.selecting;
   r.pick.checked = S.selection.has(dl.gid);
   // Selecting, the row's own buttons step aside: a click is a tick.
@@ -2307,7 +2320,40 @@ function renderProcInfo() {
 /* ----------------------------------------------------------------- sort */
 // Each field starts in the direction people expect of it: the queue from the
 // front, dates newest first.
-const SORT_DEFAULT_DESC = { queue: false, added: true, finished: true };
+// The same choices as the widget's Sort (DownloadsTab.qml).
+const SORT_DEFAULT_DESC = { queue: false, added: true, finished: true, name: false, size: true,
+  progress: true, down: true, up: true, eta: false };
+// Which way it runs, in words: [this way, the other way].
+const SORT_WORDS = {
+  queue: ['Front of the queue first', 'Back of the queue first'], name: ['A to Z', 'Z to A'],
+  size: ['Smallest first', 'Largest first'], progress: ['Least done first', 'Most done first'],
+  down: ['Slowest first', 'Fastest first'], up: ['Slowest first', 'Fastest first'],
+  eta: ['Soonest done first', 'Longest left first'],
+};
+// What a row is ordered by; null (nothing to order by) sinks to the end.
+function liveValue(d, field) {
+  switch (field) {
+    case 'added': return d.addedAt ?? null;
+    case 'finished': return d.finishedAt ?? null;
+    case 'size': return d.total || null;
+    case 'progress': return d.progress || 0;
+    case 'down': return d.downloadSpeed || 0;
+    case 'up': return d.uploadSpeed || 0;
+    case 'eta': return d.status === 'active' && d.eta > 0 ? d.eta : null;
+  }
+  return null;
+}
+function pastValue(e, field) {
+  switch (field) {
+    case 'added': return e.added_at ?? e.first_seen ?? null;
+    case 'finished': return e.finished_at ?? e.first_seen ?? null;
+    case 'size': return e.total || e.completed || null;
+    case 'progress': return e.status === 'error' && e.total ? (100 * (e.completed || 0)) / e.total : 100;
+    case 'down': case 'up': return 0;
+  }
+  return null;
+}
+const naturalName = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
 const SORT_ICON = {
   up: 'M4 12l1.41 1.41L11 7.83V20h2V7.83l5.58 5.59L20 12l-8-8-8 8z',
   down: 'M20 12l-1.41-1.41L13 16.17V4h-2v12.17l-5.58-5.59L4 12l8 8 8-8z',
@@ -2331,18 +2377,17 @@ function renderSortControl() {
   const desc = S.sortDesc;
   select.value = field;
   const btn = $('#sort-dir');
-  const words = field === 'queue'
-    ? (desc ? 'Back of the queue first' : 'Front of the queue first')
-    : (desc ? 'Newest first' : 'Oldest first');
+  const words = (SORT_WORDS[field] || ['Oldest first', 'Newest first'])[desc ? 1 : 0];
   btn.title = `${words} — click to reverse`;
   btn.setAttribute('aria-label', words);
   $('path', btn).setAttribute('d', desc ? SORT_ICON.down : SORT_ICON.up);
 }
 
 function sortHistory(entries) {
-  const key = S.sort === 'added' ? 'added_at' : 'finished_at';
   const dir = S.sort === 'queue' || S.sortDesc ? -1 : 1;
-  const at = (e) => e[key] ?? e.first_seen ?? 0;
+  if (S.sort === 'name') return entries.slice().sort((a, b) => dir * naturalName.compare(a.name || a.key, b.name || b.key));
+  const field = S.sort === 'queue' ? 'finished' : S.sort;
+  const at = (e) => pastValue(e, field) ?? 0;
   return entries.slice().sort((a, b) => dir * (at(a) - at(b)));
 }
 
