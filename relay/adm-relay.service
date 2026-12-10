@@ -1,0 +1,19 @@
+[Unit]
+Description=Aria Download Manager relay (remote Android agent)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+DynamicUser=yes
+StateDirectory=adm-relay
+Environment=ADM_RELAY_DB=/var/lib/adm-relay/mail.db
+# Environment=ADM_RELAY_TOKEN=change-me
+ExecStart=/opt/adm-relay/.venv/bin/python /opt/adm-relay/adm_relay.py
+Restart=on-failure
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

@@ -79,7 +79,7 @@ ephemeral). The sender resends unacked messages on reconnect.
 ## 5. Relay
 
 Service on the VPS: `wss://<host>/adm/relay`. Small, stateless apart from the
-mailbox.
+mailbox. Implementation: [`relay/`](../../relay/README.md).
 
 ### 5.1 Auth
 
@@ -87,26 +87,29 @@ Relay frames are plain JSON (not envelopes):
 
 1. Relay → `{"t":"challenge","nonce":"<base64 32 bytes>"}`
 2. Client → `{"t":"auth","pk":"<ed25519 pk base64>","sig":"<sign(nonce)>"}`
-3. Relay → `{"t":"ok","id":"<device id>"}` or closes.
+3. Relay → `{"t":"ok","id":"<device id>"}`, or `{"t":"denied","message":..}` and closes.
 
 Any key may connect; the relay holds no account list. Optional: a shared
 `relay_token` in the auth frame to stop strangers from using the VPS.
 
 ### 5.2 Routing
 
-- Client sends envelopes as `{"t":"env","env":{...}}`.
+- Client sends envelopes as `{"t":"env","env":{...}}`; the receiver gets the same frame.
+- `env.from` must be the authenticated id, else `{"t":"error","id":..,"message":..}`.
 - `to` online → forwarded at once.
 - `to` offline and `eph:false` → stored in `to`'s mailbox. `eph:true` → dropped.
 - On connect the relay delivers the whole mailbox in arrival order.
 - Client confirms with `{"t":"del","ids":[...]}` once processed; the relay deletes them.
 - Presence: `{"t":"watch","ids":[...]}` → relay sends `{"t":"presence","id":..,"online":bool}`
-  now and on change.
+  now and on change. `{"t":"unwatch","ids":[...]}` stops it.
+- A second connection with the same key replaces the first.
 
 ### 5.3 Limits
 
 - Mail TTL: 7 days (config). Expired mail is dropped; the sender learns through the
   missing ack (row shows *Expired on relay*).
-- Per-mailbox cap: 50 MB / 10 000 messages (config). Over the cap → `{"t":"full"}`.
+- Per-mailbox cap: 50 MB / 10 000 messages (config). Over the cap → `{"t":"full","id":..,"to":..}`
+  to the sender, and the envelope is dropped.
 - Envelope max: 1 MB (a job carrying many cookies is a few KB).
 
 ## 6. Messages
