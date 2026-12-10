@@ -98,6 +98,14 @@ More in [dms-plugin/README.md](dms-plugin/README.md).
   every aria2 option under *Advanced*).
 - Removing an unfinished download deletes its partial file; a finished one asks
   whether to keep the file.
+- **Download on your phone:** pair an Android phone running the downloader
+  (*Settings → Phone*, paste the link it shows), then pick it under *Download
+  on* in the download dialog. It fetches the file with this browser's cookies;
+  you follow, pause, resume and remove it here. On the same network it is
+  reached directly and finished files are copied back; away from it, through a
+  small [relay](relay/README.md) on your own server, which also holds downloads
+  for the phone while it is off. See
+  [the use case](docs/use-cases/remote-android-downloader.md).
 
 ## Configuration
 
@@ -113,6 +121,8 @@ Everything is editable in the UI; it is stored in `config.yaml` (created from
 | `vpn.folder` | `~/.config/aria-download-manager/wireguard` | the WireGuard `.conf` files the VPN picks its server from |
 | `finish.countdown_seconds` | `60` | the minute shown before the one-off shut down / suspend |
 | `rules` | stall recovery | the automatic actions (also on the *Actions* tab) |
+| `remote.auto_copy` | `true` | copy finished phone downloads back here (same network only) |
+| `remote.copy_dir` | download folder | where they are copied to |
 
 `python3 -m aria_download_manager --print-config` shows the effective config.
 
