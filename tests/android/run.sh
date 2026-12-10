@@ -25,8 +25,15 @@ $A shell am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS >/dev/null 2
 timeout 8 $T/ui.py tap Wait >/dev/null 2>&1
 $A shell monkey -p $P -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1
 sleep 5
-timeout 60 $T/ui.py tap Menu >/dev/null && sleep 1 && timeout 60 $T/ui.py tap Settings >/dev/null && sleep 2
+# A first start on a software-drawn emulator can be slow enough for Android's
+# "isn't responding" dialog, over the app or system: dismissed until Settings opens.
+for i in $(seq 1 10); do
+  timeout 8 $T/ui.py tap Wait >/dev/null 2>&1
+  timeout 30 $T/ui.py tap Menu >/dev/null && sleep 1 && timeout 30 $T/ui.py tap Settings >/dev/null && sleep 2 && break
+  sleep 5
+done
 for i in $(seq 1 24); do
+  timeout 8 $T/ui.py tap Wait >/dev/null 2>&1
   [ "$(timeout 30 $T/ui.py text Computers)" = Computers ] && break
   if [ $i -le 12 ]; then $A shell input swipe 540 1500 540 1100 400; else $A shell input swipe 540 1100 540 1500 400; fi
 done

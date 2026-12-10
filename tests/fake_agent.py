@@ -53,6 +53,7 @@ class FakeAgent:
         self._relay_task: asyncio.Task | None = None
         self._http: aiohttp.ClientSession | None = None
         self.lan_enabled = True
+        self.features = ["jobs", "copy", "torrent"]
         #: link -> {path in the torrent: bytes}: what a torrent link "downloads"
         self.torrents: dict[str, dict[str, bytes]] = {}
 
@@ -235,7 +236,7 @@ class FakeAgent:
     async def _handle(self, mid: str, kind: str, body: dict) -> None:
         if kind == "hello":
             await self.send(mid, "hello", {"name": self.name, "lan": f"127.0.0.1:{self.port}",
-                                           "version": "fake", "features": ["jobs", "copy"],
+                                           "version": "fake", "features": self.features,
                                            "free_bytes": 10**12}, eph=True)
         elif kind == "sync.request":
             await self.send(mid, "sync.snapshot", {"rev": self.rev, "jobs": list(self.jobs.values()),

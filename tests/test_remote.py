@@ -163,6 +163,19 @@ async def main_async() -> None:
                   and (top / "s1/e2.mkv").read_bytes() == b"two" * 5000, str(top))
             check("the row counts the files", row(tgid)["numFiles"] == 2 and row(tgid)["remote"]["kind"] == "torrent")
 
+            # ---- a phone app from before torrents: told here, not failed there -----------------
+            dev_obj = next(iter(app.state.remote.devices.values())) if hasattr(app.state, "remote") else None
+            if dev_obj is not None:
+                saved_features = dev_obj.agent.get("features")
+                dev_obj.agent["features"] = ["jobs", "copy"]
+                status, body = await call("POST", "/api/intake/add", {"url": "magnet:?xt=urn:btih:" + "ef" * 20,
+                                                                      "target": device()["id"]})
+                check("an old phone app is told it is too old for torrents", status == 409
+                      and "too old" in str(body), f"{status} {body}")
+                dev_obj.agent["features"] = saved_features
+            else:
+                check("the remote engine is reachable from the test", False, "no app.state.remote")
+
             # ---- "Send downloads to" the phone: the manager routes what nothing chose ---------
             status, body = await call("POST", "/api/remote/settings", {"send_to": device()["id"]})
             check("send_to is saved", status == 200 and body["send_to"] == device()["id"], str(body))

@@ -135,7 +135,7 @@ Direction: **M** manager, **A** agent.
 
 | Type | Dir | Body |
 |---|---|---|
-| `hello` | both | `{name, app, version, features: [..]}` |
+| `hello` | both | `{name, app, version, features: [..]}` (an agent: `jobs`, `copy`, and `torrent` if it takes `kind: "torrent"`) |
 | `ack` | both | `{id}` |
 | `error` | both | `{re: <msg id>, code, message}` |
 

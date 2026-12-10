@@ -415,6 +415,12 @@ class RemoteEngine:
                   page: str = "", name: str = "", folder: str = "", start: bool = True,
                   size: int | None = None, kind: str = "", files: list[str] | None = None) -> str:
         dev = self.device(dev_id)
+        # An app from before torrents would take a magnet for a web link and
+        # fail on the phone; said here instead. Unknown (not yet heard): sent.
+        features = (dev.agent or {}).get("features")
+        if kind == "torrent" and isinstance(features, list) and "torrent" not in features:
+            raise RemoteError(f"the app on {dev.name or 'the phone'} is too old for torrents: "
+                              "install the new one", 409)
         job_id = uuid.uuid4().hex
         body = {"job_id": job_id, "url": url, "mirrors": [], "headers": headers or {},
                 "page": page, "name": name, "folder": folder or str(self._setting("folder", "") or ""),
