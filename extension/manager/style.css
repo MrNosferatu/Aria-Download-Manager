@@ -445,6 +445,17 @@ body.offline .topbar .rate b { color: var(--on-surface-var); }
   .optfield.dirty .optctl .undo { display: inline-flex; }
 }
 
+.tag-phone { background: var(--tertiary-container, var(--secondary-container)); color: var(--on-tertiary-container, var(--on-secondary-container)); }
+.tag-phone.is-away { opacity: .6; }
+.phone-devices { display: flex; flex-direction: column; gap: 6px; margin: 8px 0; }
+.phone-device { display: flex; align-items: center; gap: 12px; padding: 8px 10px; border-radius: 12px; background: var(--surface-container, transparent); }
+.phone-device .phone-text { display: flex; flex-direction: column; flex: 1; min-width: 0; }
+.phone-device .phone-ico .ico { width: 22px; height: 22px; }
+.phone-device.link-lan .phone-ico, .phone-device.link-relay .phone-ico { color: var(--primary); }
+.phone-device.link-mailbox .phone-ico, .phone-device.link-offline .phone-ico { opacity: .5; }
+.phone-pair { display: flex; align-items: flex-end; gap: 8px; }
+.phone-pair .field { flex: 1; }
+.phone-hidden { display: none !important; }
 .tag-vpn { background: var(--secondary-container); color: var(--on-secondary-container); }
 /* When downloads finish: the countdown (the button wears .is-active while set). */
 .banner.warn { background: var(--warning-container); }

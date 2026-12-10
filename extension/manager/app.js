@@ -327,6 +327,7 @@ function applyState(state) {
   renderSession();
   $('#btn-purge').disabled = !((counts.stopped || 0) + pastEntries().length > 0);
   renderVpnStatus();
+  renderPhones();
   renderAfterAll();
 
   // Finished downloads aria2 forgot are listed with the live ones.
@@ -450,6 +451,7 @@ const ICONS = {
   remove: 'M19 13H5v-2h14v2z',
   undo: 'M12.5 8c-2.65 0-5.05.99-6.9 2.6L2 7v9h9l-3.62-3.62A7.95 7.95 0 0 1 12.5 10.5c3.54 0 6.55 2.31 7.6 5.5l2.37-.78A10.51 10.51 0 0 0 12.5 8z',
   code: 'M9.4 16.6 4.8 12l4.6-4.6L8 6l-6 6 6 6 1.4-1.4zm5.2 0 4.6-4.6-4.6-4.6L16 6l6 6-6 6-1.4-1.4z',
+  phone: 'M17 1.01 7 1c-1.1 0-2 .9-2 2v18c0 1.1.9 2 2 2h10c1.1 0 2-.9 2-2V3c0-1.1-.9-1.99-2-1.99zM17 19H7V5h10v14z',
   wand: 'M7.5 5.6 10 7 8.6 4.5 10 2 7.5 3.4 5 2l1.4 2.5L5 7zm12 9.8L17 14l1.4 2.5L17 19l2.5-1.4L22 19l-1.4-2.5L22 14zM22 2l-2.5 1.4L17 2l1.4 2.5L17 7l2.5-1.4L22 7l-1.4-2.5zm-7.63 5.29a.996.996 0 0 0-1.41 0L1.29 18.96a.996.996 0 0 0 0 1.41l2.34 2.34c.39.39 1.02.39 1.41 0L16.7 11.05a.996.996 0 0 0 0-1.41l-2.33-2.35zm-1.03 5.49-2.12-2.12 2.44-2.44 2.12 2.12-2.44 2.44z',
 };
 
@@ -639,8 +641,20 @@ function buildRow(gid) {
 
 //: The one badge worth a glance: a missing file, a rule about to act, a torrent.
 //: The status itself is the tile's colour and the meta line, not a badge.
+//: How a phone is reached, in words.
+const LINK_WORDS = {
+  lan: 'on this network', relay: 'through the relay', mailbox: 'offline, messages wait on the relay',
+  offline: 'unreachable',
+};
+
 function badgesFor(dl) {
   const tags = [];
+  if (dl.engine === 'remote') {
+    const d = dl.device || {};
+    const away = d.link === 'mailbox' || d.link === 'offline';
+    tags.push(`<span class="tag tag-phone${away ? ' is-away' : ''}" title="On ${escapeHtml(d.name || 'the phone')}, `
+      + `${escapeHtml(LINK_WORDS[d.link] || '')}">${escapeHtml(d.name || 'Phone')}</span>`);
+  }
   if (dl.fileExists === false) tags.push('<span class="tag tag-missing">File missing</span>');
   const ruleState = S.state?.rules?.downloads?.[dl.gid] || {};
   for (const [name, info] of Object.entries(ruleState)) {
@@ -659,6 +673,7 @@ function badgesFor(dl) {
 //: Three facts at most — size, speed, time left — or the one sentence that
 //: matters: why it failed, that it is connecting, that peers are being asked.
 function metaFor(dl) {
+  if (dl.engine === 'remote') return remoteMeta(dl);
   if (dl.status === 'error') return `<span class="err">${escapeHtml(dl.errorMessage || 'Failed')}</span>`;
   // A finish action at work on it (the manager's finishing.py).
   const job = (S.state?.finishing || []).find((j) => j.gid === dl.gid && j.status === 'running');
@@ -685,6 +700,31 @@ function metaFor(dl) {
   if (dl.status === 'paused') bits.unshift('Paused');
   if (dl.status === 'complete' && dl.finishedAt) bits.push(`finished ${new Date(dl.finishedAt * 1000).toLocaleString()}`);
   if (dl.fileExists === false && dl.path) bits.push(`no longer at ${escapeHtml(dl.path)}`);
+  return bits.join(' · ');
+}
+
+//: A download on the phone: where it stands there, and whether it is here yet.
+function remoteMeta(dl) {
+  const r = dl.remote || {};
+  if (dl.status === 'error') {
+    const refused = /^http_40[13]$/.test(dl.errorCode || '');
+    return `<span class="err">${escapeHtml(dl.errorMessage || 'Failed on the phone')}</span>`
+      + (refused ? ' · the site may want this browser’s session: send a fresh link' : '');
+  }
+  const size = dl.total ? `${fmtBytes(dl.completed)} of ${fmtBytes(dl.total)}` : fmtBytes(dl.completed);
+  if (r.stage === 'queued') return 'Waiting for the phone · held on the relay until it is back';
+  if (r.stage === 'sent') return 'Sent to the phone…';
+  const bits = [size];
+  if (dl.status === 'active') {
+    bits.push(fmtSpeed(dl.downloadSpeed));
+    if (dl.eta != null && dl.eta >= 0) bits.push(`${humanEta(dl.eta)} left`);
+  }
+  if (dl.status === 'paused') bits.unshift('Paused');
+  if (dl.status === 'waiting') bits.push('queued on the phone');
+  if (dl.status === 'complete') {
+    bits.push(r.copying ? 'copying here…' : r.copied ? 'copied here' : 'on the phone');
+  }
+  if (r.mine === false) bits.push('sent from another computer');
   return bits.join(' · ');
 }
 
@@ -717,7 +757,7 @@ function updateRow(row, dl) {
   const metaHtml = metaFor(dl);
   if (r.meta._html !== metaHtml) { r.meta.innerHTML = metaHtml; r.meta._html = metaHtml; }
 
-  const key = `${dl.status}|${dl.fileExists}|${dl.isMetadata}`;
+  const key = `${dl.status}|${dl.fileExists}|${dl.isMetadata}|${dl.remote ? `${dl.remote.canCopy}${dl.remote.copied}${dl.remote.copying}` : ''}`;
   if (row._actionKey !== key) {
     row._actionKey = key;
     r.actions.replaceChildren(...actionsFor(dl));
@@ -739,7 +779,8 @@ function askRemove(dl) {
   const gone = dl.fileExists === false;
   host.innerHTML = `<span class="question">${gone
     ? 'The file is already gone. Remove this entry?'
-    : 'Remove this download. Keep the file on disk?'}</span>`;
+    : dl.engine === 'remote' ? 'Remove it from the phone’s list. Keep the file on the phone?'
+      : 'Remove this download. Keep the file on disk?'}</span>`;
   const cancel = mkBtn2('Cancel', 'btn btn-sm btn-text', () => { host.hidden = true; });
   if (gone) {
     host.append(cancel, mkBtn2('Remove entry', 'btn btn-sm btn-primary',
@@ -787,6 +828,7 @@ const post = (path, body, ok) => act(path, { method: 'POST', body }, ok).catch((
 function primaryFor(dl) {
   const gid = dl.gid;
   if (dl.isMetadata) return null;
+  if (dl.engine === 'remote') return remotePrimary(dl);
   if (dl.status === 'active') return ['pause', 'Pause', () => post(`/api/download/${gid}/pause`)];
   if (dl.status === 'paused') return ['play', 'Resume', () => post(`/api/download/${gid}/resume`)];
   if (dl.status === 'waiting') {
@@ -800,6 +842,32 @@ function primaryFor(dl) {
     return ['retry', 'Again', () => post(`/api/download/${gid}/retry`, null, 'Added again')];
   }
   return null;
+}
+
+function remotePrimary(dl) {
+  const gid = dl.gid;
+  const r = dl.remote || {};
+  if (dl.status === 'active') return ['pause', 'Pause', () => post(`/api/download/${gid}/pause`)];
+  if (dl.status === 'paused') return ['play', 'Resume', () => post(`/api/download/${gid}/resume`)];
+  if (dl.status === 'error') return ['retry', 'Retry', () => post(`/api/download/${gid}/retry`, null, 'Asked the phone to retry')];
+  if (dl.status === 'complete' && dl.path) return ['open', 'Open', () => post(`/api/download/${gid}/open`, { folder: false })];
+  if (dl.status === 'complete' && r.canCopy && !r.copying) {
+    return ['download', 'Copy here', () => post(`/api/download/${gid}/copy`, null, 'Copying from the phone')];
+  }
+  return null;
+}
+
+//: A fresh link for a phone download the site refused: the same link, with
+//: whatever cookies this browser holds for it now.
+async function sendFreshLink(dl) {
+  let cookie = '';
+  try {
+    const browser = globalThis.browser || globalThis.chrome;
+    const cookies = await browser.cookies.getAll({ url: dl.firstUri });
+    cookie = cookies.map((c) => `${c.name}=${c.value}`).join('; ');
+  } catch { /* no cookie access: the link alone */ }
+  await post(`/api/download/${dl.gid}/refresh`, { url: dl.firstUri, cookie: cookie || null,
+    userAgent: navigator.userAgent }, 'Sent a fresh link to the phone');
 }
 
 function actionsFor(dl) {
@@ -817,12 +885,20 @@ function moreFor(dl) {
   const out = [];
   const queued = dl.status === 'waiting' || dl.status === 'paused';
   const live = queued || dl.status === 'active';
+  const onPhone = dl.engine === 'remote';
   if (dl.status === 'waiting') out.push(mkAction('pause', 'Pause', () => post(`/api/download/${gid}/pause`)));
-  if (dl.status === 'paused') {
+  if (onPhone) {
+    const r = dl.remote || {};
+    if (dl.status === 'complete' && r.canCopy && !r.copying) {
+      out.push(mkAction('download', r.copied ? 'Copy here again' : 'Copy to this computer',
+        () => post(`/api/download/${gid}/copy`, null, 'Copying from the phone')));
+    }
+    if (dl.status === 'error' && dl.firstUri) out.push(mkAction('retry', 'Send a fresh link', () => sendFreshLink(dl)));
+  } else if (dl.status === 'paused') {
     out.push(mkAction('top', 'Move to front',
       () => post(`/api/download/${gid}/position`, { pos: 0, how: 'POS_SET' })));
   }
-  if (queued) {
+  if (queued && !onPhone) {
     out.push(mkAction('up', 'Move up', () => post(`/api/download/${gid}/position`, { pos: -1, how: 'POS_CUR' })));
     out.push(mkAction('down', 'Move down', () => post(`/api/download/${gid}/position`, { pos: 1, how: 'POS_CUR' })));
   }
@@ -833,7 +909,7 @@ function moreFor(dl) {
     out.push(mkAction('link', 'Copy link', () => navigator.clipboard.writeText(dl.firstUri)
       .then(() => toast('Link copied', 'ok'), () => {})));
   }
-  if (dl.status === 'complete' && dl.fileExists !== false) {
+  if (dl.status === 'complete' && dl.fileExists !== false && !onPhone) {
     out.push(mkAction('retry', 'Download again', () => post(`/api/download/${gid}/retry`, null, 'Added again')));
   }
   out.push(mkAction('info', S.expanded.has(gid) || S.paneGid === gid ? 'Hide details' : 'Details', () => {
@@ -1313,6 +1389,8 @@ function setAddMode(mode) {
 
 function openAdd() {
   $('#add-download-only').checked = Boolean(S.state?.torrent?.downloadOnly);
+  S.addTarget = '';
+  renderAddTarget();
   S.addChoice = '';
   S.addOverrides = {};
   S.addVpn = 'auto';
@@ -1320,6 +1398,34 @@ function openAdd() {
   $('#add-uris').focus();
   api('/api/folders').then((info) => { S.addFolders = info; renderAddFolders(); }).catch(() => {});
   renderAddFolders();
+}
+
+/* ---- here or on the phone ---- */
+function pairedPhones() {
+  return (S.state?.remote?.devices || []).filter((d) => d.paired);
+}
+
+function renderAddTarget() {
+  const phones = pairedPhones();
+  $('#add-target-field').hidden = !phones.length;
+  if (!phones.length) { S.addTarget = ''; return; }
+  const choices = [['', 'This computer'], ...phones.map((d) => [d.id, d.name])];
+  $('#add-target').replaceChildren(...choices.map(([id, label]) => {
+    const chip = document.createElement('button');
+    chip.type = 'button';
+    chip.className = `chip${S.addTarget === id ? ' active' : ''}`;
+    chip.setAttribute('aria-pressed', String(S.addTarget === id));
+    chip.innerHTML = `${icon(id ? 'phone' : 'home')}<span>${escapeHtml(label)}</span>`;
+    chip.addEventListener('click', () => { S.addTarget = id; renderAddTarget(); });
+    return chip;
+  }));
+  const phone = phones.find((d) => d.id === S.addTarget);
+  $('#add-target-hint').textContent = !phone ? ''
+    : `${phone.name} is ${LINK_WORDS[phone.link] || phone.link}. Links only: torrents stay here.`;
+  // Folders, the VPN and aria2's own options are this computer's.
+  for (const sel of ['.add-saveto:not(#add-target-field)', '#add-where', '.grid2']) {
+    document.querySelectorAll(`#add-dialog ${sel}`).forEach((el) => { el.classList.toggle('phone-hidden', Boolean(phone)); });
+  }
 }
 
 /* ---- where added links go (board 5) ---- */
@@ -1557,6 +1663,19 @@ async function submitAdd() {
 
   let added = null;
   try {
+    if (S.addTarget) {
+      if (file) throw new Error('Torrent and metalink files stay on this computer');
+      added = await api('/api/downloads', {
+        method: 'POST',
+        body: { uris, paused, target: S.addTarget, options: { referer: $('#add-referer').value.trim(),
+          'user-agent': $('#add-ua').value.trim(),
+          header: $('#add-cookie').value.trim() ? [`Cookie: ${$('#add-cookie').value.trim()}`] : [] } },
+      });
+      toast('Sent to the phone', 'ok');
+      $('#add-dialog').close();
+      $('#add-uris').value = '';
+      return;
+    }
     if (file) {
       const data = await new Promise((resolve, reject) => {
         const reader = new FileReader();
@@ -1614,6 +1733,80 @@ async function submitAdd() {
   } catch (err) {
     toast(err.message, 'error');
   }
+}
+
+/* ----------------------------------------------------------------- phone */
+const AGO = (t) => {
+  if (!t) return 'never';
+  const s = Math.max(0, Date.now() / 1000 - t);
+  return s < 90 ? 'just now' : s < 5400 ? `${Math.round(s / 60)} min ago` : s < 129600 ? `${Math.round(s / 3600)} h ago` : new Date(t * 1000).toLocaleDateString();
+};
+
+function renderPhones() {
+  const host = $('#phone-devices');
+  if (!host) return;
+  const remote = S.state?.remote || {};
+  if (remote.error || remote.enabled === false) {
+    host.innerHTML = `<p class="hint">${escapeHtml(remote.error || 'Remote downloads are off (remote.enabled in the config).')}</p>`;
+    return;
+  }
+  const devices = remote.devices || [];
+  const key = JSON.stringify(devices.map((d) => [d.id, d.name, d.link, d.paired, d.jobs, Math.round((d.lastSeen || 0) / 60), d.error]));
+  if (host._key === key) return;
+  host._key = key;
+  if (!devices.length) {
+    host.innerHTML = '<p class="hint">No phone paired yet.</p>';
+    return;
+  }
+  host.replaceChildren(...devices.map((d) => {
+    const row = document.createElement('div');
+    row.className = `phone-device link-${d.link}`;
+    const state = !d.paired ? 'Waiting for the phone to confirm…'
+      : `${capitalise(LINK_WORDS[d.link] || d.link)} · last seen ${AGO(d.lastSeen)} · ${d.jobs} download${d.jobs === 1 ? '' : 's'}`;
+    row.innerHTML = `<span class="phone-ico">${icon('phone')}</span>
+      <span class="phone-text"><b>${escapeHtml(d.name)}</b><span class="hint">${escapeHtml(state)}${d.error ? ` · ${escapeHtml(d.error)}` : ''}</span></span>`;
+    if (d.paired) {
+      row.append(mkBtn2('Unpair', 'btn btn-sm btn-text', async () => {
+        if (!confirm(`Unpair ${d.name}? Its downloads stay on the phone.`)) return;
+        await act(`/api/remote/device/${d.id}`, { method: 'DELETE' }, 'Unpaired').catch(() => {});
+      }));
+    }
+    return row;
+  }));
+}
+
+async function loadPhoneSettings() {
+  try {
+    const set = await api('/api/remote/settings');
+    $('#phone-autocopy').checked = Boolean(set.auto_copy);
+    $('#phone-copydir').value = set.copy_dir || '';
+    $('#phone-folder').value = set.folder || '';
+  } catch { /* an older manager: the section just shows the devices */ }
+}
+
+function wirePhone() {
+  $('#phone-pair-btn').addEventListener('click', async () => {
+    const link = $('#phone-link').value.trim();
+    if (!link) { toast('Paste the link the phone shows', 'error'); return; }
+    const btn = $('#phone-pair-btn');
+    btn.disabled = true;
+    $('#phone-pair-status').textContent = 'Waiting for the phone to confirm… (up to two minutes)';
+    try {
+      const out = await api('/api/remote/pair', { method: 'POST', body: { link } });
+      $('#phone-link').value = '';
+      $('#phone-pair-status').textContent = '';
+      toast(`Paired with ${out.device?.name || 'the phone'}`, 'ok');
+    } catch (err) {
+      $('#phone-pair-status').textContent = err.message;
+    } finally {
+      btn.disabled = false;
+    }
+  });
+  const save = (body) => act('/api/remote/settings', { method: 'POST', body }, 'Saved').catch(() => {});
+  $('#phone-autocopy').addEventListener('change', (e) => save({ auto_copy: e.target.checked }));
+  $('#phone-copydir').addEventListener('change', (e) => save({ copy_dir: e.target.value.trim() }));
+  $('#phone-folder').addEventListener('change', (e) => save({ folder: e.target.value.trim() }));
+  loadPhoneSettings();
 }
 
 /* -------------------------------------------------------------- settings */
@@ -3661,7 +3854,7 @@ function switchTab(name) {
   $$('.rail [data-filter]').forEach((t) => t.classList.toggle('active', name === 'downloads' && t.dataset.filter === S.filter));
   document.body.dataset.tab = name;
   $$('.tabpane').forEach((p) => p.classList.toggle('active', p.id === `tab-${name}`));
-  if (name === 'settings') { loadGlobalOptions(); loadRouting(); loadVpn(); }
+  if (name === 'settings') { loadGlobalOptions(); loadRouting(); loadVpn(); loadPhoneSettings(); renderPhones(); }
   if (name === 'rules') loadRules();
 }
 
@@ -3702,6 +3895,7 @@ function wirePaneGrip() {
 
 function init() {
   wirePaneGrip();
+  wirePhone();
   S.addUnits = {
     minSplit: unitInput('size', null, null, 'Default'),
     limit: unitInput('speed', null),

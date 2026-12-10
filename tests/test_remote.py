@@ -224,6 +224,23 @@ async def main_async() -> None:
                   await wait_for(lambda: row("rm-" + "feed" * 8) is not None, 5))
             check("marked as not ours", row("rm-" + "feed" * 8)["remote"]["mine"] is False)
 
+            # ---- settings -----------------------------------------------------------------------
+            status, body = await call("POST", "/api/remote/settings", {"auto_copy": False, "folder": "ADM"})
+            check("settings are saved", status == 200 and body["auto_copy"] is False and body["folder"] == "ADM"
+                  and remote.auto_copy is False, str(body))
+            status, _ = await call("POST", "/api/remote/settings", {"auto_copy": "yes"})
+            check("a bad setting is refused", status == 400)
+            status, body = await call("POST", "/api/downloads", {"url": f"{base}/small.bin", "target": "phone"})
+            small = body["gids"][0]
+            check("the phone folder setting is used",
+                  await wait_for(lambda: (row(small) or {}).get("status") == "complete", 10)
+                  and agent.jobs[small[3:]]["folder"] == "ADM", str(row(small)))
+            await asyncio.sleep(0.5)
+            check("with auto copy off, nothing comes back by itself", not row(small)["remote"]["copied"])
+            status, _ = await call("POST", f"/api/download/{small}/copy")
+            check("copy on request", status == 200
+                  and await wait_for(lambda: (row(small) or {}).get("remote", {}).get("copied"), 10))
+
             # ---- persistence and unpairing --------------------------------------------------------
             state_file = Path(os.environ["XDG_DATA_HOME"]) / "aria-download-manager" / "remote" / "state.json"
             check("pairing is saved", await wait_for(lambda: state_file.exists(), 5))

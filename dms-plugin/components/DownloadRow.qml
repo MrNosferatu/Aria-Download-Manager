@@ -24,6 +24,13 @@ Rectangle {
     //: deleted.
     readonly property bool fileMissing: dl.fileExists === false
 
+    //: Downloading on a paired phone (the manager's remote/): its file is
+    //: there, and comes here once copied back.
+    readonly property bool onPhone: dl.engine === "remote"
+    readonly property var phone: dl.device || ({})
+    readonly property var remote: dl.remote || ({})
+    readonly property bool phoneAway: phone.link === "mailbox" || phone.link === "offline"
+
     //: Only a *finished* download poses a question worth asking: its file is
     //: the whole point, so removing the row and deleting the file are two
     //: different intentions. A download that never finished leaves nothing but
@@ -131,6 +138,11 @@ Rectangle {
             out.push({
                          "text": "Fetching details",
                          "color": Theme.surfaceVariantText
+                     })
+        if (onPhone)
+            out.push({
+                         "text": phone.name || "Phone",
+                         "color": phoneAway ? Theme.surfaceVariantText : Theme.primary
                      })
         // The tile is the status; badges are for extras only.
         if (fileMissing)
@@ -257,6 +269,8 @@ Rectangle {
     //: are in the detail view. A failure replaces the line with its reason,
     //: and the odd states say what is going on in words.
     readonly property string metaText: {
+        if (onPhone)
+            return phoneMeta()
         if (status === "error" && dl.errorMessage) {
             const known = service ? service.explainError(dl.errorMessage) : null
             return known ? Fmt.label(known.why) + ". " + known.todo : dl.errorMessage
@@ -309,6 +323,30 @@ Rectangle {
         }
     }
 
+    function phoneMeta() {
+        if (status === "error")
+            return (dl.errorMessage || "Failed on the phone")
+                    + (/^http_40[13]$/.test(dl.errorCode || "") ? " · send a fresh link from the browser" : "")
+        if (remote.stage === "queued")
+            return "Waiting for the phone · held on the relay"
+        if (remote.stage === "sent")
+            return "Sent to the phone…"
+        const sofar = dl.total ? Fmt.bytes(dl.completed) + " of " + Fmt.bytes(dl.total) : Fmt.bytes(dl.completed)
+        const bits = [status === "paused" ? "Paused · " + sofar : sofar]
+        if (status === "active") {
+            bits.push(Fmt.speed(dl.downloadSpeed || 0))
+            if (dl.eta !== null && dl.eta !== undefined && dl.eta >= 0)
+                bits.push(Fmt.eta(dl.eta) + " left")
+        }
+        if (status === "waiting")
+            bits.push("queued on the phone")
+        if (status === "complete")
+            bits.push(remote.copying ? "copying here…" : remote.copied ? "copied here" : "on the phone")
+        if (remote.mine === false)
+            bits.push("from another computer")
+        return bits.join(" · ")
+    }
+
     //: The bar's fill: verified bytes while checking, otherwise progress.
     readonly property real barFraction: verifying ? Math.min(1, (dl.verifiedLength || 0) / (dl.total || 1))
                                                   : Math.min(1, (dl.progress || 0) / 100)
@@ -316,6 +354,39 @@ Rectangle {
     //: The one action that fits the state, shown as a button; the rest are
     //: behind the ⋮ toggle.
     readonly property var primaryAction: {
+        if (onPhone) {
+            if (status === "active")
+                return {
+                    "icon": "pause",
+                    "text": "Pause",
+                    "run": () => service.setPaused(gid, true)
+                }
+            if (status === "paused")
+                return {
+                    "icon": "play_arrow",
+                    "text": "Resume",
+                    "run": () => service.setPaused(gid, false)
+                }
+            if (status === "error")
+                return {
+                    "icon": "refresh",
+                    "text": "Retry",
+                    "run": () => service.post("/api/download/" + gid + "/retry", null, "Asked the phone to retry")
+                }
+            if (status === "complete" && dl.path && !fileMissing)
+                return {
+                    "icon": "open_in_new",
+                    "text": "Open",
+                    "run": () => row.openFile()
+                }
+            if (status === "complete" && remote.canCopy && !remote.copying)
+                return {
+                    "icon": "download",
+                    "text": "Copy here",
+                    "run": () => service.post("/api/download/" + gid + "/copy", null, "Copying from the phone")
+                }
+            return null
+        }
         if (heldForChoice)
             return {
                 "icon": "checklist",
@@ -410,7 +481,13 @@ Rectangle {
                          "run": () => service.post("/api/download/" + gid + "/resume", null, "Started",
                                                    () => service.releaseHold(gid))
                      })
-        if (queued && status !== "waiting")
+        if (onPhone && status === "complete" && remote.canCopy && !remote.copying)
+            out.push({
+                         "icon": "download",
+                         "text": remote.copied ? "Copy here again" : "Copy to this computer",
+                         "run": () => service.post("/api/download/" + gid + "/copy", null, "Copying from the phone")
+                     })
+        if (queued && status !== "waiting" && !onPhone)
             out.push({
                          "icon": "vertical_align_top",
                          "group": "queue",
@@ -420,7 +497,7 @@ Rectangle {
                                                        "how": "POS_SET"
                                                    }, "")
                      })
-        if (queued) {
+        if (queued && !onPhone) {
             out.push({
                          "icon": "arrow_upward",
                          "group": "queue",
@@ -480,7 +557,7 @@ Rectangle {
                              service.notice("Link copied")
                          }
                      })
-        if (status === "complete" && dl.path && !fileMissing)
+        if (status === "complete" && dl.path && !fileMissing && !onPhone)
             out.push({
                          "icon": "refresh",
                          "text": "Download again",

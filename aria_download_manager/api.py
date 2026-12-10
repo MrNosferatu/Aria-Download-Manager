@@ -1362,6 +1362,32 @@ def create_app(cfg: Config) -> FastAPI:
     async def remote_state():
         return poller.extras["remote"]()
 
+    REMOTE_SETTINGS = {"auto_copy": bool, "copy_dir": str, "folder": str}
+
+    @app.get("/api/remote/settings")
+    async def remote_settings():
+        section = cfg.get("remote", {}) or {}
+        return {key: section.get(key) for key in REMOTE_SETTINGS}
+
+    @app.post("/api/remote/settings")
+    async def set_remote_settings(body: dict = Body(...)):
+        changes = {}
+        for key, kind in REMOTE_SETTINGS.items():
+            if key in body:
+                value = body[key]
+                if kind is bool and not isinstance(value, bool):
+                    raise HTTPException(400, f"{key} must be true or false")
+                changes[key] = kind(value).strip() if kind is str else value
+        if not changes:
+            raise HTTPException(400, "nothing to change")
+        for holder in (cfg.data, cfg._user):
+            if not isinstance(holder.get("remote"), dict):
+                holder["remote"] = {}
+            holder["remote"].update(changes)
+        cfg.save()
+        poller.poke()
+        return {"ok": True, **{key: (cfg.get("remote", {}) or {}).get(key) for key in REMOTE_SETTINGS}}
+
     @app.post("/api/remote/pair")
     async def remote_pair(req: PairRequest):
         device = await _remote().pair(req.link)

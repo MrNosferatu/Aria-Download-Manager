@@ -209,6 +209,56 @@ function folderOf(pre) {
   return (custom && !custom.hidden && custom.value.trim()) || $(`${pre}-dir`).value;
 }
 
+//: Paired phones: "Download on" this computer or one of them. On a phone the
+//: local folder, the VPN and aria2's connection settings do not apply.
+async function setupTarget() {
+  let remote = null;
+  try {
+    remote = await call('GET', '/api/remote');
+  } catch {
+    return;
+  }
+  const phones = (remote?.devices || []).filter((d) => d.paired);
+  if (!phones.length) return;
+  const { lastTarget = '' } = await api.storage.local.get({ lastTarget: '' });
+  const choices = [{ id: '', name: 'This computer' },
+    ...phones.map((d) => ({ id: d.id, name: d.name, device: d }))];
+  D.target = choices.some((c) => c.id === lastTarget) ? lastTarget : '';
+  const box = $('f-target');
+  const draw = () => {
+    box.replaceChildren(...choices.map((c) => {
+      const chip = document.createElement('button');
+      chip.type = 'button';
+      chip.className = 'chip';
+      chip.setAttribute('role', 'radio');
+      chip.setAttribute('aria-checked', String(c.id === D.target));
+      chip.classList.toggle('active', c.id === D.target);
+      chip.textContent = c.name;
+      chip.addEventListener('click', () => {
+        D.target = c.id;
+        api.storage.local.set({ lastTarget: c.id }).catch(() => {});
+        draw();
+      });
+      return chip;
+    }));
+    const phone = choices.find((c) => c.id === D.target)?.device;
+    $('f-local-dir').hidden = Boolean(phone);
+    $('f-more').hidden = Boolean(phone);
+    if (probeVpnShown()) $('f-vpn-row').hidden = Boolean(phone);
+    $('f-phone-folder-row').hidden = !phone;
+    $('f-target-hint').textContent = !phone ? ''
+      : phone.link === 'lan' ? 'On the same network: it starts now, and comes back here when done.'
+        : phone.link === 'relay' ? 'Through the relay: it starts now and stays on the phone.'
+          : 'The phone is offline: it starts once the phone is back online.';
+  };
+  $('f-target-row').hidden = false;
+  draw();
+}
+
+function probeVpnShown() {
+  return Boolean(D.probe && D.probe.vpnEnabled);
+}
+
 async function rememberDir(dir) {
   if (!dir) return;
   const { recentDirs: dirs = [] } = await api.storage.local.get({ recentDirs: [] });
@@ -326,6 +376,7 @@ async function showFile() {
     $('btn-start').textContent = 'Download anyway';
     $('btn-later').hidden = true;
   }
+  await setupTarget();
   try {
     const global = await call('GET', '/api/global/options');
     $('f-conn').placeholder = global['max-connection-per-server'] || '';
@@ -350,6 +401,23 @@ async function submitFile(later) {
   if (D.vpnChoice) options.vpn = D.vpnChoice;
   const dir = folderOf('f').trim();
   const name = $('f-name').value.trim();
+  if (D.target) {
+    await call('POST', '/api/intake/add', {
+      url: p.url,
+      filename: name || null,
+      referer: p.referer || null,
+      cookie: p.cookie || null,
+      userAgent: p.userAgent || null,
+      paused: later || !!p.paused,
+      source: p.source || null,
+      target: D.target,
+      remoteFolder: $('f-phone-folder').value.trim() || null,
+    });
+    dropBrowser();
+    await api.runtime.sendMessage({ type: 'dialogAdded', name: name || p.url }).catch(() => {});
+    closeSoon();
+    return;
+  }
   await call('POST', '/api/intake/add', {
     url: p.url,
     filename: name || null,

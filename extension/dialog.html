@@ -31,7 +31,17 @@
       <b><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M1 21h22L12 2 1 21zm12-3h-2v-2h2v2zm0-4h-2v-4h2v4z"/></svg>This link gives a web page, not the file</b>
       <span>Usually a login, a captcha or a link good for one download. Only the browser can fetch it.</span>
     </div>
-    <div class="field">
+    <!-- With a phone paired: download here, or send it to the phone. -->
+    <div class="field" id="f-target-row" hidden>
+      <span>Download on</span>
+      <div id="f-target" class="fchips" role="radiogroup" aria-label="Download on"></div>
+      <span id="f-target-hint" class="hint"></span>
+    </div>
+    <div class="field" id="f-phone-folder-row" hidden>
+      <span>Folder on the phone <small>blank: its download folder</small></span>
+      <input id="f-phone-folder" placeholder="Download/ADM" spellcheck="false">
+    </div>
+    <div class="field" id="f-local-dir">
       <span>Save to</span>
       <!-- The menu is the model; the chips are how it is shown and picked. -->
       <div class="folder">

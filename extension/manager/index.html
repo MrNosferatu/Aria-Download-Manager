@@ -230,6 +230,32 @@
             to your normal connection.</p>
         </section>
 
+        <!-- A paired Android phone that downloads for this computer (remote/). -->
+        <section id="set-phone" class="card setcard" data-toc="Phone">
+          <div class="card-head"><h2>Phone</h2></div>
+          <p class="hint">Send downloads to a phone running the Android downloader: it fetches them
+            with this browser's cookies, on the same network or through your relay, and you follow and
+            control them here.</p>
+          <div id="phone-devices" class="phone-devices"></div>
+          <div class="phone-pair">
+            <label class="field"><span>Pairing link <small>from the phone: Pair with a computer</small></span>
+              <input id="phone-link" placeholder="adm-pair:1?…" spellcheck="false" autocomplete="off"></label>
+            <button type="button" class="btn btn-tonal" id="phone-pair-btn">Pair</button>
+          </div>
+          <p id="phone-pair-status" class="hint"></p>
+          <label class="setting" for="phone-autocopy">
+            <span class="text"><span class="label">Copy finished downloads here</span>
+              <span class="hint">On the same network only. What this computer sent goes to the folder below.</span></span>
+            <span class="switch"><input type="checkbox" id="phone-autocopy"><span class="track"><span class="knob"></span></span></span>
+          </label>
+          <div class="grid2">
+            <label class="field"><span>Copy into <small>blank: the download folder</small></span>
+              <input id="phone-copydir" placeholder="Download folder" spellcheck="false"></label>
+            <label class="field"><span>Folder on the phone <small>blank: its download folder</small></span>
+              <input id="phone-folder" placeholder="Phone default" spellcheck="false"></label>
+          </div>
+        </section>
+
         <!-- Advanced: the curated groups, then every option aria2 reports. -->
         <div id="options-groups" class="stack" data-level="advanced"></div>
         <details id="options-advanced-wrap" class="card fold" data-level="advanced" data-toc="Every aria2 option" open>
@@ -323,6 +349,13 @@
         <span>Or a torrent or metalink file</span>
         <input type="file" id="add-file" accept=".torrent,.meta4,.metalink">
       </label>
+
+      <!-- With a phone paired: here, or on the phone (remote downloads). -->
+      <div class="field add-saveto" id="add-target-field" hidden>
+        <span>Download on</span>
+        <div class="add-chips" id="add-target" role="group" aria-label="Download on"></div>
+        <span class="hint" id="add-target-hint"></span>
+      </div>
 
       <!-- Where they go (board 5): Auto · by type first when the links mix
            types, the folders, and Other folder…; then, for many links, where

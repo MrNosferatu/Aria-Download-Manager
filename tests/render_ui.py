@@ -57,6 +57,7 @@ def capture(sock_path: str) -> dict:
         "/api/routing": fetch(sock_path, "/api/routing"),
         "/api/vpn": fetch(sock_path, "/api/vpn"),
         "/api/folders": fetch(sock_path, "/api/folders"),
+        "/api/remote/settings": fetch(sock_path, "/api/remote/settings"),
     }
     state = fixtures.get("/api/state") or {}
     for download in state.get("downloads", []):
