@@ -200,6 +200,29 @@ async function testConnection() {
   }
 }
 
+/* "Send downloads to": the manager's own setting, so it is the same here, on
+   its Settings page and for every way a download arrives. Saved at once (it is
+   not this extension's to keep). Shown when a phone is paired, or one is set. */
+async function fillSendTo() {
+  const reply = await api.runtime.sendMessage({ type: 'phones' }).catch(() => null);
+  if (!reply || !reply.ok) return;
+  const phones = reply.phones || [];
+  let current = reply.sendTo || '';
+  const select = $('sendTo');
+  for (const p of phones) select.add(new Option(`${p.name || p.id} (phone)`, p.id));
+  if (current && !phones.some((p) => p.id === current)) select.add(new Option('A phone no longer paired', current));
+  select.value = current;
+  $('sendTo-row').hidden = !phones.length && !current;
+  const sync = () => { $('dir-row').hidden = Boolean(select.value); };
+  sync();
+  select.addEventListener('change', async (e) => {
+    e.stopPropagation();
+    const r = await api.runtime.sendMessage({ type: 'setSendTo', sendTo: select.value }).catch(() => null);
+    if (r && r.ok) { current = select.value; flash('Saved'); } else { select.value = current; flash((r && r.error) || 'The manager did not take it'); }
+    sync();
+  });
+}
+
 /* ----------------------------------------------------------------- init */
 async function init() {
   chipList('extensions', (raw) => String(raw || '').trim().replace(/^\*?\./, '').toLowerCase());
@@ -208,6 +231,7 @@ async function init() {
 
   saved = await loadSettings();
   fill(saved);
+  await fillSendTo();
   const stored = await api.storage.local.get({ settingsMode: 'simple' });
   setMode(stored.settingsMode);
 

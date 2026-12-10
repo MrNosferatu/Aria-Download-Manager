@@ -878,6 +878,28 @@ api.runtime.onMessage.addListener((message, sender, sendResponse) => {
       case 'sendMany':
         sendResponse(await sendMany(message.urls, message.context || {}, tabId));
         break;
+      // "Send downloads to" is the manager's setting (remote.send_to): shown and
+      // changed here, the same one its own Settings page shows.
+      case 'phones': {
+        try {
+          const remote = await request('/api/remote');
+          const settings = await request('/api/remote/settings');
+          sendResponse({ ok: true, phones: (remote.devices || []).filter((d) => d.paired),
+            sendTo: settings.send_to || '' });
+        } catch (err) {
+          sendResponse({ ok: false, error: err.message, phones: [] });
+        }
+        break;
+      }
+      case 'setSendTo': {
+        try {
+          const reply = await request('/api/remote/settings', { send_to: msg.sendTo || '' });
+          sendResponse({ ok: true, sendTo: reply.send_to || '' });
+        } catch (err) {
+          sendResponse({ ok: false, error: err.message });
+        }
+        break;
+      }
       case 'ping': {
         try {
           sendResponse({ ok: true, info: await request('/api/intake/ping') });

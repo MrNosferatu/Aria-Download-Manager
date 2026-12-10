@@ -837,10 +837,27 @@ def create_app(cfg: Config) -> FastAPI:
                         gids=gids, source=source or "manager")
         return {"ok": True, "gids": gids, "count": len(gids), "existing": []}
 
+    def _route(target: str | None) -> str | None:
+        """Where a download goes: the request's own choice ("local" = this
+        computer), else remote.send_to. A send_to phone that is no longer paired
+        does not swallow downloads: they stay here, and the log says why."""
+        if target:
+            return None if target in ("local", "computer") else target
+        default = str((cfg.get("remote", {}) or {}).get("send_to") or "").strip()
+        if not default or remote is None:
+            return None
+        paired = [d for d in remote.devices.values() if d.paired]
+        if (default == "phone" and len(paired) == 1) or any(d.id == default for d in paired):
+            return default
+        store.add_event("warn", "Send downloads to: that phone is not paired any more; downloading here",
+                        source="manager")
+        return None
+
     async def _add_uris(req: AddRequest) -> dict:
         uris = split_uris(req.uris, req.url)
         if not uris:
             raise HTTPException(400, "no URI given")
+        req.target = _route(req.target)
         if req.target:
             options = clean_options(req.options)
             headers = _remote_headers(_header_dict(options.get("header")), None,
@@ -1367,7 +1384,9 @@ def create_app(cfg: Config) -> FastAPI:
     async def remote_state():
         return poller.extras["remote"]()
 
-    REMOTE_SETTINGS = {"auto_copy": bool, "copy_dir": str, "folder": str}
+    #: send_to: where downloads go when nothing chose ("" this computer, a
+    #: paired phone's id, or "phone" for the only one).
+    REMOTE_SETTINGS = {"auto_copy": bool, "copy_dir": str, "folder": str, "send_to": str}
 
     @app.get("/api/remote/settings")
     async def remote_settings():
@@ -2074,6 +2093,7 @@ def create_app(cfg: Config) -> FastAPI:
         uris = split_uris(req.urls, req.url)
         if not uris:
             raise HTTPException(400, "no url given")
+        req.target = _route(req.target)
         if req.target:
             extra = req.headers if isinstance(req.headers, dict) else _header_dict(req.headers)
             headers = _remote_headers(extra, req.cookie, req.referer, req.userAgent)

@@ -221,10 +221,16 @@ async function setupTarget(pre = 'f') {
   }
   const phones = (remote?.devices || []).filter((d) => d.paired);
   if (!phones.length) return;
-  const { lastTarget = '' } = await api.storage.local.get({ lastTarget: '' });
+  // Starts where downloads go (the manager's "Send downloads to"); a choice
+  // here is for this download only.
+  let sendTo = '';
+  try {
+    sendTo = (await call('GET', '/api/remote/settings')).send_to || '';
+  } catch { /* an older manager: this computer */ }
   const choices = [{ id: '', name: 'This computer' },
     ...phones.map((d) => ({ id: d.id, name: d.name, device: d }))];
-  D.target = choices.some((c) => c.id === lastTarget) ? lastTarget : '';
+  D.target = choices.some((c) => c.id === sendTo) ? sendTo
+    : (sendTo === 'phone' && phones.length === 1 ? phones[0].id : '');
   const box = $(`${pre}-target`);
   const draw = () => {
     box.replaceChildren(...choices.map((c) => {
@@ -237,7 +243,6 @@ async function setupTarget(pre = 'f') {
       chip.textContent = c.name;
       chip.addEventListener('click', () => {
         D.target = c.id;
-        api.storage.local.set({ lastTarget: c.id }).catch(() => {});
         draw();
       });
       return chip;
@@ -424,6 +429,7 @@ async function submitFile(later) {
     return;
   }
   await call('POST', '/api/intake/add', {
+    target: 'local', // chosen here: this computer, whatever "Send downloads to" says
     url: p.url,
     filename: name || null,
     referer: p.referer || null,
@@ -456,6 +462,8 @@ async function startTorrent() {
       userAgent: p.userAgent || null,
       dir: p.dir || null,
       source: p.source || null,
+      // Held here only to read its file list; where it downloads is chosen after.
+      target: 'local',
       options: { 'pause-metadata': 'true' },
     });
   } catch (err) {

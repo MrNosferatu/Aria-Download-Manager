@@ -163,6 +163,31 @@ async def main_async() -> None:
                   and (top / "s1/e2.mkv").read_bytes() == b"two" * 5000, str(top))
             check("the row counts the files", row(tgid)["numFiles"] == 2 and row(tgid)["remote"]["kind"] == "torrent")
 
+            # ---- "Send downloads to" the phone: the manager routes what nothing chose ---------
+            status, body = await call("POST", "/api/remote/settings", {"send_to": device()["id"]})
+            check("send_to is saved", status == 200 and body["send_to"] == device()["id"], str(body))
+            magnet2 = "magnet:?xt=urn:btih:" + "cd" * 20 + "&dn=Clip"
+            agent.torrents[magnet2] = {"Clip.mkv": b"clip" * 1000}
+            # What the extension sends with the dialog off: no target, its own folder.
+            status, body = await call("POST", "/api/intake/add", {
+                "url": magnet2, "dir": "/home/you/Downloads", "cookie": "", "referer": "https://site/",
+                "source": "site"})
+            check("a captured magnet goes to the phone by itself", status == 200
+                  and body["gids"][0].startswith("rm-"), str(body))
+            check("…all of it", await wait_for(lambda: [f["path"] for f in agent.jobs.get(body["gids"][0][3:], {})
+                                                     .get("files", [])] == ["Clip.mkv"], 5))
+            status, body = await call("POST", "/api/downloads", {"url": f"{base}/small.bin"})
+            check("so does one added in the manager", status == 200 and body["gids"][0].startswith("rm-"), str(body))
+            status, body = await call("POST", "/api/intake/add", {"url": f"{base}/small.bin", "target": "local"})
+            check("\"local\" (the dialog's This computer) stays here", status == 200
+                  and not body["gids"][0].startswith("rm-"), str(body))
+            status, _ = await call("POST", "/api/remote/settings", {"send_to": "nosuchphone"})
+            status, body = await call("POST", "/api/intake/add", {"url": f"{base}/small.bin"})
+            check("a phone no longer paired does not swallow downloads", status == 200
+                  and not body["gids"][0].startswith("rm-")
+                  and any("not paired" in (e.get("message") or "") for e in app.state.store.events), str(body))
+            await call("POST", "/api/remote/settings", {"send_to": ""})
+
             # ---- pause, resume, remove -------------------------------------------------------
             os.environ["FAKE_AGENT_DELAY"] = "0.05"
             status, body = await call("POST", "/api/downloads", {"url": f"{base}/big.bin", "target": "phone"})

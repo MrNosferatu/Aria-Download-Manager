@@ -1781,6 +1781,16 @@ async function loadPhoneSettings() {
     $('#phone-autocopy').checked = Boolean(set.auto_copy);
     $('#phone-copydir').value = set.copy_dir || '';
     $('#phone-folder').value = set.folder || '';
+    // The same setting the extension's Settings page shows (remote.send_to).
+    const remote = await api('/api/remote');
+    const phones = (remote.devices || []).filter((d) => d.paired);
+    const select = $('#phone-sendto');
+    const current = set.send_to || '';
+    select.replaceChildren(new Option('This computer', ''),
+      ...phones.map((d) => new Option(`${d.name || d.id} (phone)`, d.id)));
+    if (current && !phones.some((d) => d.id === current)) select.add(new Option('A phone no longer paired', current));
+    select.value = current;
+    $('#phone-sendto-row').hidden = !phones.length && !current;
   } catch { /* an older manager: the section just shows the devices */ }
 }
 
@@ -1796,6 +1806,7 @@ function wirePhone() {
       $('#phone-link').value = '';
       $('#phone-pair-status').textContent = '';
       toast(`Paired with ${out.device?.name || 'the phone'}`, 'ok');
+      loadPhoneSettings();
     } catch (err) {
       $('#phone-pair-status').textContent = err.message;
     } finally {
@@ -1806,6 +1817,7 @@ function wirePhone() {
   $('#phone-autocopy').addEventListener('change', (e) => save({ auto_copy: e.target.checked }));
   $('#phone-copydir').addEventListener('change', (e) => save({ copy_dir: e.target.value.trim() }));
   $('#phone-folder').addEventListener('change', (e) => save({ folder: e.target.value.trim() }));
+  $('#phone-sendto').addEventListener('change', (e) => save({ send_to: e.target.value }));
   loadPhoneSettings();
 }
 

@@ -122,6 +122,7 @@ Everything is editable in the UI; it is stored in `config.yaml` (created from
 | `vpn.folder` | `~/.config/aria-download-manager/wireguard` | the WireGuard `.conf` files the VPN picks its server from |
 | `finish.countdown_seconds` | `60` | the minute shown before the one-off shut down / suspend |
 | `rules` | stall recovery | the automatic actions (also on the *Actions* tab) |
+| `remote.send_to` | `""` | send every download to this phone (its id, or `phone`); blank: this computer |
 | `remote.auto_copy` | `true` | copy finished phone downloads back here (same network only) |
 | `remote.copy_dir` | download folder | where they are copied to |
 

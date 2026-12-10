@@ -313,9 +313,12 @@ rules:
 # Downloads on a paired Android phone (Settings → Phone). folder: where on the
 # phone, relative to its download folder (blank: its default). auto_copy: on
 # the same network, copy what this computer sent back here when it is done,
-# into copy_dir (blank: the download folder).
+# into copy_dir (blank: the download folder). send_to: where every download
+# goes unless the dialog chooses ("" this computer, a paired phone's id, or
+# "phone" for the only one) — captured, dialog or not, added here or in the widget.
 remote:
   enabled: true
+  send_to: ""
   folder: ""
   auto_copy: true
   copy_dir: ""

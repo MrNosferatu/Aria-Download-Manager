@@ -58,7 +58,11 @@
     </span>
     <span class="switch"><input type="checkbox" id="enabled"><span class="track"><span class="knob"></span></span></span>
   </label>
-  <label class="field">
+  <label class="field" id="sendTo-row" hidden>
+    <span>Send downloads to <small>the manager's setting: every download goes there, with or without the dialog</small></span>
+    <select id="sendTo"><option value="">This computer</option></select>
+  </label>
+  <label class="field" id="dir-row">
     <span>Save to <small>blank uses the manager's download folder</small></span>
     <input id="dir" placeholder="/home/you/Downloads">
   </label>
