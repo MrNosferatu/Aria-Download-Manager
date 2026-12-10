@@ -3,6 +3,8 @@
 fastapi>=0.110
 aiohttp>=3.9
 PyYAML>=6.0
+# The remote Android agent's encryption (remote/protocol.py).
+PyNaCl>=1.5
 
 # Deliberately NOT required:
 #   uvicorn / any server — nothing listens on the network; FastAPI only routes

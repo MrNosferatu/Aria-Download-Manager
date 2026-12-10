@@ -126,7 +126,7 @@ fi
 
 # ---------------------------------------------------------------- python
 say "Checking Python dependencies"
-if python3 -c 'import fastapi, aiohttp, yaml' 2>/dev/null; then
+if python3 -c 'import fastapi, aiohttp, yaml, nacl' 2>/dev/null; then
   PY=$(command -v python3)
   note "system Python has them"
 else

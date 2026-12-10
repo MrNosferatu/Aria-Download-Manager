@@ -57,10 +57,18 @@ JSON text frame, one per WebSocket message:
 Decrypted **payload**:
 
 ```json
-{ "type": "job.add", "ts": 1765400000000, "body": { } }
+{ "type": "job.add", "ts": 1765400000000, "body": { },
+  "id": "<uuid4>", "seq": 42, "eph": false, "from": "<id>", "to": "<id>" }
 ```
 
-`ts` is the sender's clock in ms, for display only.
+`ts` is the sender's clock in ms, for display only. `id`, `seq`, `eph`, `from`
+and `to` repeat the envelope's: the receiver rejects the message if any differ,
+so the relay cannot reorder, replay as new, or redirect messages.
+
+The box is a standard libsodium `crypto_box_easy` of the UTF-8 JSON payload.
+Reference implementation: `aria_download_manager/remote/protocol.py`.
+
+Senders persist `seq` counters, unacked messages and seen ids across restarts.
 
 ### Acks
 
