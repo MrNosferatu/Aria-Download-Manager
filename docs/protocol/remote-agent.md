@@ -53,6 +53,7 @@ JSON text frame, one per WebSocket message:
 | `seq` | Per sender→receiver counter, +1 per non-ephemeral message. Receiver applies in order; holds gaps up to 30 s, then asks for a resync (`sync.request`). |
 | `eph` | Ephemeral (progress ticks). Never stored in the mailbox, no `seq`, no ack. |
 | `box` | Encrypted payload. |
+| `pk` | Only on `pair.request`: the sender's Ed25519 key (base64), since the phone cannot open a box from a key it does not know yet. `device_id(pk)` must equal `from`. |
 
 Decrypted **payload**:
 
@@ -81,8 +82,13 @@ ephemeral). The sender resends unacked messages on reconnect.
   (payloads are already encrypted).
 - Discovery: agent advertises mDNS / NSD service `_adm-agent._tcp` with TXT
   `id=<device id>`. Manager also tries the last known LAN address.
-- After the socket opens, each side sends a `hello` envelope (§6); the agent closes
-  the socket if the sender is not paired (except `pair.request`).
+- Frames are the relay's: `{"t":"env","env":{...}}`, so both links share one code path.
+- After the socket opens the manager sends `hello`, resends what is unacked, and
+  `sync.request`; the agent answers `hello` (with its current `lan` address) and
+  `sync.snapshot`. Envelopes from unpaired senders are dropped, except `pair.request`.
+- The manager keeps the relay connection up as well, for the mailbox and presence,
+  and sends over the LAN while it works. The agent answers on the link a message came
+  in on, else the relay.
 
 ## 5. Relay
 
