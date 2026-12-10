@@ -270,6 +270,9 @@ async function buildPayload(settings, item) {
     dir: settings.dir || null,
     paused: !!settings.paused,
     source: item.source || hostOf(item.referer || url) || 'extension',
+    // A right-click "Download on …": that device, whatever "Send downloads to"
+    // says ('local' is this computer). Unset: the manager decides.
+    target: item.target || null,
   };
 }
 
@@ -371,6 +374,7 @@ async function sendMany(urls, context, tabId) {
         dir: settings.dir || null,
         paused: !!settings.paused,
         source: hostOf(context.referer || group[0]) || 'extension',
+        target: context.target || null,
       });
     }
     pulseIcon();
@@ -577,11 +581,54 @@ const MENUS = [
    ignoring it because of a passive rule set months ago would be baffling. The
    master switch does apply, and takes the menus away entirely rather than
    leaving entries that do nothing. */
+/* Beside each "Download …", one that sends it somewhere else than "Send
+   downloads to" says: to each paired phone, and to this computer when a phone
+   is the default. Ids are "<menu>@<target>". */
+const ROUTED = ['link', 'selection', 'media'];
+let menuTargets = [];
+
+async function routeTargets() {
+  try {
+    const remote = await request('/api/remote');
+    const sendTo = (await request('/api/remote/settings')).send_to || '';
+    const phones = (remote.devices || []).filter((d) => d.paired);
+    const onlyPhone = sendTo === 'phone' && phones.length === 1 ? phones[0].id : sendTo;
+    const out = phones.filter((d) => d.id !== onlyPhone).map((d) => ({ id: d.id, name: d.name || 'the phone' }));
+    if (onlyPhone) out.unshift({ id: 'local', name: 'this computer' });
+    return out;
+  } catch {
+    return [];
+  }
+}
+
 async function buildMenus() {
   const settings = await loadSettings();
+  menuTargets = settings.enabled ? await routeTargets() : [];
   api.contextMenus.removeAll(() => {
     if (!settings.enabled) return;
-    for (const menu of MENUS) api.contextMenus.create(menu);
+    for (const menu of MENUS) {
+      api.contextMenus.create(menu);
+      if (!ROUTED.includes(menu.id)) continue;
+      for (const t of menuTargets) {
+        api.contextMenus.create({ id: `${menu.id}@${t.id}`, contexts: menu.contexts,
+          title: `${menu.title} on ${t.name}` });
+      }
+    }
+  });
+}
+
+// Phones pair and unpair, and the default changes, while the browser runs:
+// Firefox says when a menu opens, so it is brought up to date then.
+let menuShownAt = 0;
+const menuApi = api.menus || api.contextMenus;
+if (menuApi.onShown && menuApi.refresh) {
+  menuApi.onShown.addListener(async () => {
+    if (Date.now() - menuShownAt < 3000) return;
+    menuShownAt = Date.now();
+    const before = JSON.stringify(menuTargets);
+    if (JSON.stringify(await routeTargets()) === before) return;
+    await buildMenus();
+    menuApi.refresh();
   });
 }
 
@@ -603,15 +650,18 @@ api.contextMenus.onClicked.addListener(async (info, tab) => {
   const tabId = tab && tab.id;
   const settings = await loadSettings();
   if (!settings.enabled) return;
-  switch (info.menuItemId) {
+  const [menuId, target] = String(info.menuItemId).split('@');
+  // Sent where it was asked, straight away: no dialog to choose again.
+  const routed = target ? { target, noDialog: true } : {};
+  switch (menuId) {
     case 'manager':
       openManager();
       break;
     case 'link':
-      sendOne({ url: info.linkUrl, referer: info.pageUrl }, tabId);
+      sendOne({ url: info.linkUrl, referer: info.pageUrl, ...routed }, tabId);
       break;
     case 'media':
-      sendOne({ url: info.srcUrl || info.linkUrl, referer: info.pageUrl }, tabId);
+      sendOne({ url: info.srcUrl || info.linkUrl, referer: info.pageUrl, ...routed }, tabId);
       break;
     case 'page':
       sendOne({ url: info.pageUrl, referer: info.pageUrl }, tabId);
@@ -629,7 +679,7 @@ api.contextMenus.onClicked.addListener(async (info, tab) => {
         notify('This page does not let the extension read its links.', true);
         return;
       }
-      sendMany((reply && reply.urls) || [], { referer: info.pageUrl }, tabId);
+      sendMany((reply && reply.urls) || [], { referer: info.pageUrl, target }, tabId);
       break;
     }
   }
@@ -895,6 +945,7 @@ api.runtime.onMessage.addListener((message, sender, sendResponse) => {
         try {
           const reply = await request('/api/remote/settings', { send_to: msg.sendTo || '' });
           sendResponse({ ok: true, sendTo: reply.send_to || '' });
+          buildMenus();
         } catch (err) {
           sendResponse({ ok: false, error: err.message });
         }
