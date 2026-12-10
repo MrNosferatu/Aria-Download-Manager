@@ -1,0 +1,257 @@
+# Remote agent protocol (v1)
+
+Wire protocol between the **manager** (desktop, Python), the **agent** (Android,
+AB Download Manager fork) and the **relay** (VPS). Implements
+[the use case](../use-cases/remote-android-downloader.md).
+
+## 1. Overview
+
+```
+            LAN (preferred)                       Remote
+manager ──ws://phone:7339/adm──→ agent    manager ──wss──→ relay ←──wss── agent
+```
+
+- One message format everywhere: an **envelope** carrying an encrypted **payload**.
+  LAN and relay carry the same envelopes, so both sides have one code path.
+- The relay only routes and stores envelopes. It cannot read payloads.
+- The manager still opens **no listening port**: it only dials out.
+
+## 2. Crypto
+
+libsodium on both sides (Python: PyNaCl; Android: Lazysodium).
+
+- **Identity:** each device has one long-term Ed25519 key pair. Its X25519 form
+  (`crypto_sign_ed25519_*_to_curve25519`) is used for encryption.
+- **Device id:** `base32(blake2b(pk_ed25519, 10 bytes))`, lowercase, no padding
+  (16 chars).
+- **Payload encryption:** `crypto_box_easy(payload, nonce, peer_x25519_pk,
+  own_x25519_sk)`, 24-byte random nonce. Authenticates the sender and works offline,
+  which the mailbox needs.
+- **Not in v1:** forward secrecy. A stolen long-term key decrypts recorded traffic.
+  Acceptable for v1; revisit with a Noise KK handshake for live links.
+
+## 3. Envelope
+
+JSON text frame, one per WebSocket message:
+
+```json
+{
+  "v": 1,
+  "from": "<device id>",
+  "to": "<device id>",
+  "id": "<uuid4>",
+  "seq": 42,
+  "eph": false,
+  "nonce": "<base64>",
+  "box": "<base64>"
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `id` | Unique per message. Receivers drop ids already seen (keep last 4096 per peer). |
+| `seq` | Per sender→receiver counter, +1 per non-ephemeral message. Receiver applies in order; holds gaps up to 30 s, then asks for a resync (`sync.request`). |
+| `eph` | Ephemeral (progress ticks). Never stored in the mailbox, no `seq`, no ack. |
+| `box` | Encrypted payload. |
+
+Decrypted **payload**:
+
+```json
+{ "type": "job.add", "ts": 1765400000000, "body": { } }
+```
+
+`ts` is the sender's clock in ms, for display only.
+
+### Acks
+
+Every non-ephemeral message is acked by the receiver with `ack {id}` (itself
+ephemeral). The sender resends unacked messages on reconnect.
+
+## 4. LAN transport
+
+- Agent listens on TCP **7339** (configurable), path `/adm`, plain `ws://`
+  (payloads are already encrypted).
+- Discovery: agent advertises mDNS / NSD service `_adm-agent._tcp` with TXT
+  `id=<device id>`. Manager also tries the last known LAN address.
+- After the socket opens, each side sends a `hello` envelope (§6); the agent closes
+  the socket if the sender is not paired (except `pair.request`).
+
+## 5. Relay
+
+Service on the VPS: `wss://<host>/adm/relay`. Small, stateless apart from the
+mailbox.
+
+### 5.1 Auth
+
+Relay frames are plain JSON (not envelopes):
+
+1. Relay → `{"t":"challenge","nonce":"<base64 32 bytes>"}`
+2. Client → `{"t":"auth","pk":"<ed25519 pk base64>","sig":"<sign(nonce)>"}`
+3. Relay → `{"t":"ok","id":"<device id>"}` or closes.
+
+Any key may connect; the relay holds no account list. Optional: a shared
+`relay_token` in the auth frame to stop strangers from using the VPS.
+
+### 5.2 Routing
+
+- Client sends envelopes as `{"t":"env","env":{...}}`.
+- `to` online → forwarded at once.
+- `to` offline and `eph:false` → stored in `to`'s mailbox. `eph:true` → dropped.
+- On connect the relay delivers the whole mailbox in arrival order.
+- Client confirms with `{"t":"del","ids":[...]}` once processed; the relay deletes them.
+- Presence: `{"t":"watch","ids":[...]}` → relay sends `{"t":"presence","id":..,"online":bool}`
+  now and on change.
+
+### 5.3 Limits
+
+- Mail TTL: 7 days (config). Expired mail is dropped; the sender learns through the
+  missing ack (row shows *Expired on relay*).
+- Per-mailbox cap: 50 MB / 10 000 messages (config). Over the cap → `{"t":"full"}`.
+- Envelope max: 1 MB (a job carrying many cookies is a few KB).
+
+## 6. Messages
+
+Direction: **M** manager, **A** agent.
+
+### Session
+
+| Type | Dir | Body |
+|---|---|---|
+| `hello` | both | `{name, app, version, features: [..]}` |
+| `ack` | both | `{id}` |
+| `error` | both | `{re: <msg id>, code, message}` |
+
+### Pairing
+
+QR shown by the agent:
+
+```
+adm-pair:1?id=<id>&pk=<ed25519 pk b64url>&lan=<ip:port>&relay=<wss url>&code=<6 digits>
+```
+
+| Type | Dir | Body |
+|---|---|---|
+| `pair.request` | M→A | `{pk, name, code}`; encrypted to the agent's pk from the QR. |
+| `pair.accept` | A→M | `{name}`, after the user confirms on the phone. |
+| `pair.reject` | A→M | `{reason}` |
+| `pair.revoke` | both | `{}`; the receiver forgets the sender. |
+
+The code is single-use and valid 5 minutes.
+
+### Jobs
+
+A job is one download on the phone. `job_id` is chosen by the **manager** (uuid4),
+so a resend after a lost ack cannot create a duplicate.
+
+| Type | Dir | Body |
+|---|---|---|
+| `job.add` | M→A | see below |
+| `job.accepted` | A→M | `{job_id}` |
+| `job.rejected` | A→M | `{job_id, code, message}` |
+| `job.state` | A→M* | full job record (§7) on any status change |
+| `job.progress` | A→M* | `{job_id, done, total, speed, eta, conns}`, **eph**, ≤1/s per active job |
+| `job.removed` | A→M* | `{job_id}` |
+
+\* sent to **every** paired manager, not only the one that added the job.
+
+`job.add` body:
+
+```json
+{
+  "job_id": "uuid",
+  "url": "https://…",
+  "mirrors": ["https://…"],
+  "headers": { "Cookie": "…", "Referer": "…", "User-Agent": "…" },
+  "page": "https://page-the-link-was-on",
+  "name": "file.iso",
+  "folder": "Download/ADM",
+  "size": 123456789,
+  "sha256": null,
+  "start": true,
+  "queue": null,
+  "speed_limit": 0,
+  "conns": 8
+}
+```
+
+Maps onto the fork's `start-headless-download`: `url`+`headers`+`page` →
+`downloadSource`, `name`, `folder`, `queue`→`queueId`, `start`→`startDownload`.
+
+### Commands
+
+All M→A, answered by `job.state` (or `error`). Applied in arrival order across all
+managers: last command wins.
+
+| Type | Body |
+|---|---|
+| `cmd.pause` / `cmd.resume` | `{job_ids}` |
+| `cmd.cancel` | `{job_ids, delete_file: bool}` |
+| `cmd.remove` | `{job_ids}` (file kept) |
+| `cmd.limit` | `{job_id \| null, bytes_per_s}` (`null` = agent-wide) |
+| `cmd.reorder` | `{job_id, position}` |
+| `cmd.parallel` | `{max}` |
+| `cmd.refresh` | `{job_id, url, headers}`: new link, resume from current offset |
+
+### Sync
+
+| Type | Dir | Body |
+|---|---|---|
+| `sync.request` | M→A | `{since_rev}` (0 = everything) |
+| `sync.snapshot` | A→M | `{rev, jobs: [job record], agent: {free_bytes, folders, parallel, limit, network}}` |
+
+The agent keeps a `rev` counter, +1 on every job change. A manager sends
+`sync.request` on every (re)connect; v1 always answers with a full snapshot.
+
+### Copy back (LAN only)
+
+| Type | Dir | Body |
+|---|---|---|
+| `file.get` | M→A | `{job_id, offset}` |
+| `file.chunk` | A→M | `{job_id, offset, data: b64}`, 256 KiB per chunk, **eph** |
+| `file.end` | A→M | `{job_id, size, sha256}` |
+| `file.done` | M→A | `{job_id, ok}`: lets the agent delete the file if configured |
+
+Refused with `error {code: "lan_only"}` when the link is the relay. Resume by
+re-sending `file.get` with the received offset.
+
+## 7. Job record
+
+```json
+{
+  "job_id": "uuid",
+  "added_by": "<manager device id>",
+  "name": "file.iso",
+  "url": "https://…",
+  "folder": "Download/ADM",
+  "path": "/storage/emulated/0/Download/ADM/file.iso",
+  "status": "queued | waiting_network | active | paused | done | error | cancelled",
+  "error": { "code": "http_403", "message": "…" },
+  "total": 123456789,
+  "done": 1000,
+  "speed_limit": 0,
+  "position": 3,
+  "added_at": 1765400000000,
+  "finished_at": null,
+  "sha256": null
+}
+```
+
+## 8. Error codes
+
+| Code | Meaning |
+|---|---|
+| `not_paired` | Sender unknown. |
+| `bad_request` | Malformed body. |
+| `unknown_job` | No such `job_id`. |
+| `no_space` | Not enough free space for `size`. |
+| `folder` | Folder missing or not writable. |
+| `http_<n>` | Origin answered with status *n* (403 → offer *Retry with fresh link*). |
+| `network` | Origin unreachable. |
+| `lan_only` | Copy back over the relay. |
+| `unsupported` | Feature not in this agent (`hello.features` lists what is). |
+
+## 9. Versioning
+
+`v` in the envelope is the protocol major version. New message types or fields are
+minor additions: receivers ignore unknown fields and answer unknown types with
+`error unsupported`.
