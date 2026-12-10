@@ -308,3 +308,14 @@ rules:
       split: "4"
     cooldown_seconds: 300
     max_triggers: 2
+
+# ---------------------------------------------------------------------------
+# Downloads on a paired Android phone (Settings → Phone). folder: where on the
+# phone, relative to its download folder (blank: its default). auto_copy: on
+# the same network, copy what this computer sent back here when it is done,
+# into copy_dir (blank: the download folder).
+remote:
+  enabled: true
+  folder: ""
+  auto_copy: true
+  copy_dir: ""
