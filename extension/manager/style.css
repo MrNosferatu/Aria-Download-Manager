@@ -460,6 +460,7 @@ body.offline .topbar .rate b { color: var(--on-surface-var); }
 .phone-device.link-mailbox .phone-ico, .phone-device.link-offline .phone-ico { opacity: .5; }
 .phone-pair { display: flex; align-items: flex-end; gap: 8px; }
 .phone-pair .field { flex: 1; }
+.phone-pair[hidden], #phone-pair-more[hidden] { display: none; }
 .phone-hidden { display: none !important; }
 .tag-vpn { background: var(--secondary-container); color: var(--on-secondary-container); }
 /* When downloads finish: the countdown (the button wears .is-active while set). */

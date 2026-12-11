@@ -511,6 +511,22 @@ async def test_e2e(tmp_dir: Path) -> None:
             check("a past download can be queued again from history",
                   status == 200 and readded.get("gid"), f"{status} {json.dumps(readded)[:120]}")
 
+            # Removed with its file: no row left behind saying "File missing".
+            again = readded.get("gid") or ""
+
+            async def recorded_again() -> bool:
+                _, h = await get("/api/history?limit=50")
+                return any(e.get("gid") == again and e.get("status") == "complete" for e in h["entries"])
+
+            if again and await wait_for(recorded_again, 20):
+                async with http.delete(f"{base}/api/download/{again}?delete_files=true") as res:
+                    removed = res.status
+                await asyncio.sleep(1.5)
+                check("removing with its file takes it off the finished list",
+                      removed == 200 and not await recorded_again(), str(removed))
+            else:
+                check("the re-added download finished", False, again)
+
         # "Clear finished" (the default) takes the history rows off the list too.
         status, cleared = await post("/api/global/purge")
         _, after_clear = await get("/api/history?limit=50")

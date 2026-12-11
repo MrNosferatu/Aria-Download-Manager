@@ -1213,10 +1213,14 @@ def create_app(cfg: Config) -> FastAPI:
         if qbt.is_gid(gid):
             # qBittorrent deletes its own files, and only its own.
             await qb.remove(gid, delete_files)
+            if delete_files:
+                history.remove(gid)
             poller.poke()
             return {"ok": True}
         if delete_files:
             removal = await _stop_and_delete(gid, force=force, purge=purge)
+            # Its files are gone: no record left behind saying "File missing".
+            history.remove(gid)
         else:
             removal = None
             await _remove_from_aria2(gid, force=force, purge=purge)
@@ -1267,6 +1271,8 @@ def create_app(cfg: Config) -> FastAPI:
                         await qb.resume(gid)
                     else:
                         await qb.remove(gid, req.delete_files)
+                        if req.delete_files:
+                            history.remove(gid)
                 elif req.action == "pause":
                     await rpc.pause(gid, force=req.force)
                 elif req.action == "resume":
@@ -1276,6 +1282,7 @@ def create_app(cfg: Config) -> FastAPI:
                     for key in ("deleted", "missing", "refused"):
                         removal_total[key].extend(one[key])
                     removal_total["bytes"] += one["bytes"]
+                    history.remove(gid)
                 else:
                     await _remove_from_aria2(gid, force=req.force, purge=True)
                 done.append(gid)

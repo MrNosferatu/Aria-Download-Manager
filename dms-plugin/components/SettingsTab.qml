@@ -187,6 +187,10 @@ Item {
     property var phoneSet: ({})
     property bool phonePairing: false
     property string phonePairStatus: ""
+    //: The pairing link is for the first phone; with one paired it folds
+    //: behind "Pair another phone".
+    property bool phonePairOpen: false
+    readonly property bool phonePairShown: phonesPaired.length === 0 || phonePairOpen || phonePairing
     readonly property var phonesPaired: (phoneInfo.devices || []).filter(d => d.paired)
 
     function loadPhone() {
@@ -225,6 +229,7 @@ Item {
             tab.phonePairStatus = error ? String(error) : ""
             if (!error) {
                 phoneLinkField.text = ""
+                tab.phonePairOpen = false
                 service.notice("Paired with " + ((data && data.device && data.device.name) || "the phone"))
             }
             tab.loadPhone()
@@ -1538,9 +1543,19 @@ Item {
                         color: Theme.surfaceVariantText
                     }
 
+                    PillButton {
+                        visible: !tab.phonePairShown
+                        size: 32
+                        kind: "outlined"
+                        icon: "add"
+                        text: "Pair another phone"
+                        onClicked: tab.phonePairOpen = true
+                    }
+
                     Item {
+                        visible: tab.phonePairShown
                         width: parent.width
-                        height: 38
+                        height: visible ? 38 : 0
 
                         FillField {
                             id: phoneLinkField

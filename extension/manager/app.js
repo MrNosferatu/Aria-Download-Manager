@@ -685,6 +685,7 @@ function metaFor(dl) {
     const where = dl.total ? `${fmtBytes(dl.completed)} of ${fmtBytes(dl.total)}` : fmtBytes(dl.completed);
     return `${where} · ${dl.status === 'waiting' ? 'Queued' : 'Halted'} · session paused`;
   }
+  if (dl.isMetadata && dl.status === 'paused') return 'Paused · before the file list';
   if (dl.isMetadata) return `Asking peers for the file list · ${dl.connections || 0} connected`;
   if (dl.status === 'active' && !(dl.completed > 0) && !(dl.downloadSpeed > 0)) return 'Connecting…';
   if (dl.verifyPending || (dl.verifiedLength > 0 && dl.status === 'active' && dl.completed >= dl.total)) {
@@ -750,13 +751,13 @@ function updateRow(row, dl) {
 
   // A row's first width is where it is, not a slide from 0 (the transition is
   // for progress the row shows happening).
-  const sweeping = Boolean(dl.isMetadata);
+  const sweeping = Boolean(dl.isMetadata) && dl.status === 'active';
   if (sweeping !== r.fill.classList.contains('sweep')) {
     r.fill.classList.toggle('sweep', sweeping);
     // In step with every other row's sweep (and the widget's): by the clock.
     r.fill.style.animationDelay = sweeping ? `-${Date.now() % 1400}ms` : '';
   }
-  const width = `${dl.isMetadata ? 30 : dl.progress}%`;
+  const width = `${dl.isMetadata ? (sweeping ? 30 : 0) : dl.progress}%`;
   if (!r.drawn) {
     r.fill.style.transition = 'none';
     r.fill.style.width = width;
@@ -846,7 +847,8 @@ const post = (path, body, ok) => act(path, { method: 'POST', body }, ok).catch((
 //: The one action that fits the state, labelled — the rest are in ⋮.
 function primaryFor(dl) {
   const gid = dl.gid;
-  if (dl.isMetadata) return null;
+  // Still asking peers for the file list: it can be paused, nothing else.
+  if (dl.isMetadata && dl.status !== 'active' && dl.status !== 'paused') return null;
   if (dl.engine === 'remote') return remotePrimary(dl);
   if (dl.status === 'active') return ['pause', 'Pause', () => post(`/api/download/${gid}/pause`)];
   if (dl.status === 'paused') return ['play', 'Resume', () => post(`/api/download/${gid}/resume`)];
@@ -1768,10 +1770,20 @@ const AGO = (t) => {
   return s < 90 ? 'just now' : s < 5400 ? `${Math.round(s / 60)} min ago` : s < 129600 ? `${Math.round(s / 3600)} h ago` : new Date(t * 1000).toLocaleDateString();
 };
 
+//: The pairing link is for the first phone; with one paired it folds behind
+//: "Pair another phone".
+function foldPairing() {
+  const paired = pairedPhones().length > 0;
+  const open = !paired || S.pairOpen;
+  $('.phone-pair').hidden = !open;
+  $('#phone-pair-more').hidden = open;
+}
+
 function renderPhones() {
   const host = $('#phone-devices');
   if (!host) return;
   const remote = S.state?.remote || {};
+  foldPairing();
   if (remote.error || remote.enabled === false) {
     host.innerHTML = `<p class="hint">${escapeHtml(remote.error || 'Remote downloads are off (remote.enabled in the config).')}</p>`;
     return;
@@ -1820,6 +1832,11 @@ async function loadPhoneSettings() {
 }
 
 function wirePhone() {
+  $('#phone-pair-more').addEventListener('click', () => {
+    S.pairOpen = true;
+    foldPairing();
+    $('#phone-link').focus();
+  });
   $('#phone-pair-btn').addEventListener('click', async () => {
     const link = $('#phone-link').value.trim();
     if (!link) { toast('Paste the link the phone shows', 'error'); return; }
@@ -1830,6 +1847,7 @@ function wirePhone() {
       const out = await api('/api/remote/pair', { method: 'POST', body: { link } });
       $('#phone-link').value = '';
       $('#phone-pair-status').textContent = '';
+      S.pairOpen = false;
       toast(`Paired with ${out.device?.name || 'the phone'}`, 'ok');
       loadPhoneSettings();
     } catch (err) {

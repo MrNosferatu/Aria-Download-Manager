@@ -403,10 +403,18 @@ async def test_e2e(tmp_dir: Path) -> None:
                   await wait_for(lambda: _not_paused(qb_status(want_hash.lower())), 10))
 
             # ---- removing -----------------------------------------------------------
+            async def in_history(gid: str) -> bool:
+                _, rows = await call("GET", "/api/history?limit=500")
+                rows = rows.get("entries", rows) if isinstance(rows, dict) else rows
+                return any(r.get("gid") == gid for r in rows)
+
+            check("a finished torrent is in the finished list", await wait_for(lambda: in_history(have_gid), 10))
             status, _ = await call("DELETE", f"/api/download/{have_gid}?delete_files=true")
             check("removed with its files", status == 200
                   and await wait_for(lambda: not (downloads / "have").exists(), 10)
                   and await wait_for(lambda: row(have_gid) is None, 10))
+            await asyncio.sleep(1.5)
+            check("and gone from the finished list, not left as File missing", not await in_history(have_gid))
             status, body = await call("POST", "/api/downloads/bulk",
                                       {"gids": [want_gid, gids[0]], "action": "remove"})
             check("bulk remove covers qBittorrent torrents", status == 200 and len(body["done"]) == 2, str(body))

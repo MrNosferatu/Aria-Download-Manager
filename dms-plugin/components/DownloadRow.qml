@@ -240,7 +240,7 @@ Rectangle {
         if (heldForChoice)
             return "Pick files"
         if (fetchingDetails)
-            return "Fetching details"
+            return status === "paused" ? "Paused" : "Fetching details"
         if (dl.sessionHeld)
             return "Halted · " + Math.floor(dl.progress || 0) + "%"
         if (seeding)
@@ -288,6 +288,8 @@ Rectangle {
                     + " · " + (status === "waiting" ? "Queued" : "Halted") + " · session paused"
         if (heldForChoice)
             return "Waiting for you — pick files, then start" + (dl.total ? " · " + Fmt.bytes(dl.total) : "")
+        if (fetchingDetails && status === "paused")
+            return "Paused · before the file list"
         if (fetchingDetails)
             return "Asking peers for the file list · " + (dl.connections || 0) + " connected"
         if (seeding) {
@@ -920,7 +922,7 @@ Rectangle {
                 Rectangle {
                     id: sweep
 
-                    visible: row.fetchingDetails
+                    visible: row.fetchingDetails && row.status === "active"
                     width: parent.width * 0.3
                     height: parent.height
                     radius: parent.radius
@@ -931,7 +933,7 @@ Rectangle {
                     //: mid-sweep instead of growing from the left edge like
                     //: progress. (The manager page's sweep keeps the same time.)
                     FrameAnimation {
-                        running: row.fetchingDetails && row.visible
+                        running: sweep.visible && row.visible
                         onTriggered: {
                             const t = (Date.now() % 1400) / 1400
                             const e = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2
