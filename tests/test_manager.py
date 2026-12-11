@@ -913,6 +913,22 @@ def test_timeline(tmp_dir: Path) -> None:
     check("the added time does not move", snap["downloads"][0]["addedAt"] == added)
     check("a finished row gets a finished time", snap["downloads"][0]["finishedAt"])
 
+    # A finished torrent re-checked or seeding (not final, all there) stays
+    # finished at its old time; one downloading again is not finished.
+    done_at = line.entries["g1"]["finished"]
+    snap = {"downloads": [{"gid": "g1", "status": "active", "total": 10, "completed": 10}]}
+    line.observe(snap)
+    line.observe({"downloads": [{"gid": "g1", "status": "complete", "total": 10, "completed": 10}]})
+    check("seeding or re-checking keeps the finished time", line.entries["g1"]["finished"] == done_at)
+    line.observe({"downloads": [{"gid": "g3", "status": "active", "total": 10, "completed": 3}]})
+    line.observe({"downloads": [{"gid": "g3", "status": "complete", "total": 10, "completed": 10}]})
+    line.observe({"downloads": [{"gid": "g3", "status": "active", "total": 10, "completed": 0}]})
+    check("downloading again clears it", line.entries["g3"]["finished"] is None)
+    snap = {"downloads": [{"gid": "qb-x", "status": "complete", "addedOn": 1000, "completedOn": 2000}]}
+    line.observe(snap)
+    check("qBittorrent's own times are used",
+          snap["downloads"][0]["addedAt"] == 1000 and snap["downloads"][0]["finishedAt"] == 2000, str(snap))
+
     line.save(force=True)
     again = tl.Timeline(path)
     snap = {"downloads": [{"gid": "g2", "status": "waiting"}]}

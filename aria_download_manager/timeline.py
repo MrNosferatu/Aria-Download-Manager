@@ -24,6 +24,11 @@ FINAL_STATES = ("complete", "error", "removed")
 FORGET_AFTER = 7 * 86400
 
 
+def _all_there(row: dict) -> bool:
+    total = row.get("total") or 0
+    return total > 0 and (row.get("completed") or 0) >= total
+
+
 class Timeline:
     def __init__(self, path: Path):
         self.path = Path(path)
@@ -71,16 +76,25 @@ class Timeline:
                 entry = self.entries[gid] = {"added": now, "finished": None}
                 changed = True
             final = row.get("status") in FINAL_STATES
-            if final and not entry.get("finished"):
+            # An engine that keeps its own times (qBittorrent) is believed.
+            if row.get("addedOn") and entry["added"] != row["addedOn"]:
+                entry["added"] = row["addedOn"]
+                changed = True
+            if final and row.get("completedOn") and entry.get("finished") != row["completedOn"]:
+                entry["finished"] = row["completedOn"]
+                changed = True
+            elif final and not entry.get("finished"):
                 entry["finished"] = now
                 changed = True
-            elif not final and entry.get("finished"):
-                # Back in the queue under the same GID: it has not finished yet.
+            elif not final and entry.get("finished") and not _all_there(row):
+                # Downloading again under the same GID: it has not finished yet.
+                # (Seeding, or re-checking after a restart, is still finished:
+                # clearing it there restamped days-old torrents as just done.)
                 entry["finished"] = None
                 changed = True
             entry["seen"] = now
             row["addedAt"] = entry["added"]
-            row["finishedAt"] = entry.get("finished")
+            row["finishedAt"] = entry.get("finished") if final else None
         stale = [g for g, e in self.entries.items() if now - e.get("seen", now) > FORGET_AFTER]
         for gid in stale:
             del self.entries[gid]

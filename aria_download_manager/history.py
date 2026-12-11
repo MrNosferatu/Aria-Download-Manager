@@ -153,7 +153,8 @@ class History:
                 "isTorrent": download.get("isTorrent", False),
                 "infoHash": download.get("infoHash", ""),
                 "error": download.get("errorMessage") or "",
-                "finished_at": (existing or {}).get("finished_at") or time.time(),
+                "finished_at": download.get("completedOn")
+                or (existing or {}).get("finished_at") or time.time(),
                 "first_seen": (existing or {}).get("first_seen") or time.time(),
                 "added_at": download.get("addedAt")
                 or (existing or {}).get("added_at")

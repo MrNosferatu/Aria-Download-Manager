@@ -866,6 +866,9 @@ class QBEngine:
             "sequential": bool(t.get("seq_dl")),
             "firstLastPiece": bool(t.get("f_l_piece_prio")),
             "qbState": state,
+            # qBittorrent's own clock: kept across restarts and re-checks.
+            "addedOn": int(t.get("added_on") or 0) or None,
+            "completedOn": int(t.get("completion_on") or 0) if int(t.get("completion_on") or 0) > 0 else None,
         }
         prio = int(t.get("priority") or 0)
         if status == "waiting" and prio > 0:
