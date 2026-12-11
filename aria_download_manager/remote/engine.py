@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import Any, Callable
 from urllib.parse import parse_qs, urlparse
 
-from .link import LAN, MAILBOX, OFFLINE, RELAY, Link
+from .link import LAN, MAILBOX, OFFLINE, RELAY, Link, RelayHub
 from .protocol import Channel, Identity, ProtocolError, b64, device_id, unb64
 
 PREFIX = "rm-"
@@ -130,8 +130,13 @@ class RemoteEngine:
         self.me: Identity | None = None
         self.devices: dict[str, Device] = {}
         self.copies: dict[str, Copy] = {}
+        #: (relay url, token) -> this computer's one connection to that relay.
+        self.hubs: dict[tuple[str, str], RelayHub] = {}
         self._save_task: asyncio.Task | None = None
         self._started = False
+        from .join import JoinDesk
+        #: Pairing from a QR code this computer shows (remote/join.py).
+        self.join = JoinDesk(self)
 
     # ---- settings -----------------------------------------------------------
     def _setting(self, key: str, default):
@@ -162,9 +167,13 @@ class RemoteEngine:
             self._start_link(dev)
 
     async def stop(self) -> None:
+        await self.join.stop()
         for dev in self.devices.values():
             if dev.link is not None:
                 await dev.link.stop()
+        for hub in list(self.hubs.values()):
+            await hub.stop()
+        self.hubs.clear()
         for copy in self.copies.values():
             if copy.fh:
                 copy.fh.close()
@@ -174,8 +183,23 @@ class RemoteEngine:
         if self._started:
             self._save()
 
+    def hub(self, url: str, token: str = "") -> RelayHub:
+        """This computer's connection to a relay, made once and shared."""
+        key = (url, token)
+        if key not in self.hubs:
+            self.hubs[key] = RelayHub(self.me, url, token)
+            self.hubs[key].on_change = self.poke
+        return self.hubs[key]
+
+    async def _drop_idle_hubs(self) -> None:
+        for key, hub in list(self.hubs.items()):
+            if not hub.wanted:
+                del self.hubs[key]
+                await hub.stop()
+
     def _start_link(self, dev: Device) -> None:
-        dev.link = Link(self.me, dev.id, lan=dev.lan, relay=dev.relay, token=dev.token,
+        dev.link = Link(self.me, dev.id, lan=dev.lan,
+                        hub=self.hub(dev.relay, dev.token) if dev.relay else None,
                         on_env=lambda env, via, d=dev: self._on_env(d, env, via),
                         on_up=lambda via, d=dev: self._on_up(d, via),
                         on_change=self.poke)
@@ -398,6 +422,7 @@ class RemoteEngine:
         self.devices.pop(dev.id, None)
         if dev.link is not None:
             await dev.link.stop()
+        await self._drop_idle_hubs()
         self._save()
         self.poke()
 

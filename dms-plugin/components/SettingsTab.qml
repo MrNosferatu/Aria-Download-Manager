@@ -190,7 +190,7 @@ Item {
     //: The pairing link is for the first phone; with one paired it folds
     //: behind "Pair another phone".
     property bool phonePairOpen: false
-    readonly property bool phonePairShown: phonesPaired.length === 0 || phonePairOpen || phonePairing
+    readonly property bool phonePairShown: phonesPaired.length === 0 || phonePairOpen || phonePairing || phoneQrShown
     readonly property var phonesPaired: (phoneInfo.devices || []).filter(d => d.paired)
 
     function loadPhone() {
@@ -241,6 +241,56 @@ Item {
         repeat: true
         running: tab.visible
         onTriggered: tab.loadPhone()
+    }
+
+    //: Pairing from a QR code this computer shows (remote/join.py): shown,
+    //: then watched each second until the phone has paired, or it ran out.
+    property var phoneJoin: ({})
+    readonly property bool phoneQrShown: phoneJoin.state === "waiting" || phoneJoin.state === "pairing"
+    property string phoneQrSvg: ""
+
+    function showPhoneQr() {
+        phonePairStatus = ""
+        service.request("POST", "/api/remote/join", null, (data, error) => {
+            if (error) {
+                tab.phonePairStatus = String(error)
+                return
+            }
+            tab.takeJoin(data)
+        })
+    }
+
+    function takeJoin(j) {
+        if (!j)
+            return
+        if (j.svg)
+            phoneQrSvg = j.svg
+        const was = phoneJoin.state
+        phoneJoin = j
+        if (j.state === "paired" && (was === "waiting" || was === "pairing")) {
+            phonePairOpen = false
+            service.notice("Paired with " + ((j.device && j.device.name) || "the phone"))
+            loadPhone()
+        } else if (j.state === "failed" && was) {
+            phonePairStatus = j.error || "Pairing failed"
+        } else if (j.state === "expired" && was === "waiting") {
+            phonePairStatus = "The QR code expired. Show a new one to try again."
+        }
+    }
+
+    function stopPhoneQr() {
+        phoneJoin = ({})
+        service.request("DELETE", "/api/remote/join", null, () => {})
+    }
+
+    Timer {
+        interval: 1000
+        repeat: true
+        running: tab.phoneQrShown
+        onTriggered: service.request("GET", "/api/remote/join", null, (data, error) => {
+            if (!error)
+                tab.takeJoin(data)
+        })
     }
 
     //: Every match shown, for the search field's "N found".
@@ -1538,7 +1588,7 @@ Item {
 
                     StyledText {
                         visible: !(tab.phoneInfo.devices || []).length
-                        text: "No phone yet. On the phone: Settings → Computers → Pair, then paste its link below."
+                        text: "No phone yet. Pair with a QR code, or paste the link the phone shows (Settings → Computers → Pair)."
                         font.pixelSize: Theme.fontSizeSmall
                         color: Theme.surfaceVariantText
                     }
@@ -1550,6 +1600,93 @@ Item {
                         icon: "add"
                         text: "Pair another phone"
                         onClicked: tab.phonePairOpen = true
+                    }
+
+                    PillButton {
+                        visible: tab.phonePairShown && !tab.phoneQrShown
+                        size: 36
+                        kind: "filled"
+                        icon: "qr_code_2"
+                        text: "Pair with a QR code"
+                        onClicked: tab.showPhoneQr()
+                    }
+
+                    Row {
+                        visible: tab.phonePairShown && tab.phoneQrShown
+                        width: parent.width
+                        spacing: 16
+
+                        Rectangle {
+                            width: 200
+                            height: 200
+                            radius: 12
+                            color: "white"
+                            clip: true
+
+                            Image {
+                                anchors.fill: parent
+                                anchors.margins: 4
+                                source: tab.phoneQrSvg ? "data:image/svg+xml;base64," + Qt.btoa(tab.phoneQrSvg) : ""
+                                sourceSize.width: 384
+                                sourceSize.height: 384
+                                smooth: false
+                                fillMode: Image.PreserveAspectFit
+                            }
+                        }
+
+                        Column {
+                            width: parent.width - 216
+                            anchors.verticalCenter: parent.verticalCenter
+                            spacing: 6
+
+                            StyledText {
+                                text: "Scan it with the phone"
+                                font.weight: Font.Bold
+                                color: Theme.surfaceText
+                            }
+
+                            StyledText {
+                                width: parent.width
+                                wrapMode: Text.WordWrap
+                                text: "On the phone: Settings → Computers → Scan a computer's QR code."
+                                font.pixelSize: Theme.fontSizeSmall
+                                color: Theme.surfaceVariantText
+                            }
+
+                            StyledText {
+                                id: qrState
+
+                                property real now: Date.now() / 1000
+
+                                width: parent.width
+                                wrapMode: Text.WordWrap
+                                font.pixelSize: Theme.fontSizeSmall
+                                color: Theme.surfaceVariantText
+                                text: {
+                                    const j = tab.phoneJoin
+                                    if (j.state === "pairing")
+                                        return "The phone answered · pairing…"
+                                    const left = Math.max(0, Math.round((j.expires || 0) - now))
+                                    const ways = [(j.lan || []).length ? "on this Wi-Fi" : "", j.relay ? "through the relay" : ""].filter(w => w).join(" or ")
+                                    return "Waiting for the phone" + (ways ? " (" + ways + ")" : "") + " · "
+                                            + Math.floor(left / 60) + ":" + String(left % 60).padStart(2, "0") + " left"
+                                }
+
+                                Timer {
+                                    interval: 1000
+                                    repeat: true
+                                    running: tab.phoneQrShown
+                                    onTriggered: qrState.now = Date.now() / 1000
+                                }
+                            }
+
+                            PillButton {
+                                size: 32
+                                kind: "text"
+                                text: "Cancel"
+                                onClicked: tab.stopPhoneQr()
+                            }
+                        }
                     }
 
                     Item {

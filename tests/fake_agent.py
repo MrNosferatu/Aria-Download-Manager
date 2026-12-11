@@ -123,6 +123,36 @@ class FakeAgent:
             parts.append(f"token={self.token}")
         return "adm-pair:1?" + "&".join(parts)
 
+    async def join(self, qr_link: str, via: str = "lan") -> int | None:
+        """Scanned a computer's adm-join QR: hand it this phone's pairing link.
+
+        Over the LAN, a POST to one of the addresses it names (returns the
+        status); over the relay, a pair.offer envelope to it. Either way the
+        computer then sends the usual pair.request, which this phone accepts
+        because it comes from the computer it scanned."""
+        from urllib.parse import parse_qs, unquote, urlparse
+        query = {k: v[0] for k, v in parse_qs(urlparse(qr_link).query).items()}
+        pk = base64.urlsafe_b64decode(query["pk"] + "=" * (-len(query["pk"]) % 4))
+        self.expect = device_id(pk)
+        body = {"secret": query["secret"], "link": self.pair_link()}
+        if via == "lan":
+            last = None
+            for address in unquote(query.get("lan", "")).split(","):
+                if not address:
+                    continue
+                try:
+                    async with self._http.post(f"http://{address}/adm/join", json=body,
+                                               timeout=aiohttp.ClientTimeout(total=3)) as res:
+                        last = res.status
+                        if res.status == 200:
+                            return 200
+                except (aiohttp.ClientError, asyncio.TimeoutError, OSError):
+                    continue
+            return last
+        ch = Channel(self.me, pk)
+        await self._put(self.expect, ch.send("pair.offer", body, with_pk=True))
+        return None
+
     # ---- transport ----------------------------------------------------------------
     async def _lan_handler(self, request: web.Request) -> web.WebSocketResponse:
         ws = web.WebSocketResponse(heartbeat=20, max_msg_size=4 * 1024 * 1024)

@@ -78,6 +78,9 @@ def test_units(tmp_dir: Path) -> None:
     v2 = "a" * 64
     check("v2-only magnet hash is cut to 40", qbt.magnet_hash(f"magnet:?xt=urn:btmh:1220{v2}") == "a" * 40)
     check("no hash in a bare magnet", qbt.magnet_hash("magnet:?dn=nothing") == "")
+    check("qBittorrent's 'never' times are none",
+          qbt._stamp(-1) is None and qbt._stamp(0) is None and qbt._stamp(4294967295) is None
+          and qbt._stamp(1700000000) == 1700000000)
 
     torrent, info_hash = make_torrent("pack", {"a.bin": b"a" * 100, "b.bin": b"b" * 50})
     check("torrent hash is SHA-1 of the info dict", qbt.torrent_hash(torrent) == info_hash)

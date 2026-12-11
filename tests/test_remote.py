@@ -300,6 +300,65 @@ async def main_async() -> None:
             check("copy on request", status == 200
                   and await wait_for(lambda: (row(small) or {}).get("remote", {}).get("copied"), 10))
 
+            # ---- pairing from a QR code the computer shows ---------------------------------------
+            from aria_download_manager.remote import join as joinmod
+            joinmod.lan_addresses = lambda: ["127.0.0.1"]  # the test's only network
+            status, shown = await call("POST", "/api/remote/join")
+            check("a QR code to scan", status == 200 and shown["state"] == "waiting"
+                  and shown["link"].startswith("adm-join:1?") and shown["svg"].startswith("<svg"), str(shown)[:300])
+            check("it names a way in over the LAN and the relay (a paired phone's)",
+                  shown["lan"] and shown["relay"], str(shown)[:300])
+            stranger = FakeAgent(tmp / "phone-x")
+            await stranger.start(free_port())
+            bad = shown["link"].replace("secret=", "secret=x")
+            check("a wrong secret is refused", await stranger.join(bad) == 403)
+            await stranger.stop()
+
+            second = FakeAgent(tmp / "phone2", relay=relay_url, name="Second phone")
+            await second.start(free_port())
+            check("the phone hands its link over the LAN", await second.join(shown["link"]) == 200)
+
+            async def join_state():
+                return (await call("GET", "/api/remote/join"))[1]
+
+            async def paired_now():
+                return (await join_state())["state"] == "paired"
+            check("and is paired, accepting on its own", await wait_for(paired_now, 15), str(await join_state()))
+            check("the second phone knows this computer", remote.me.id in second.managers)
+            check("the QR code is single use, and the listener is gone once paired",
+                  await second.join(shown["link"]) is None)
+
+            third = FakeAgent(tmp / "phone3", relay=relay_url, name="Third phone")
+            await third.start(free_port())
+            await asyncio.sleep(0.5)  # on the relay
+            _, shown = await call("POST", "/api/remote/join")
+            await third.join(shown["link"], via="relay")
+            check("over the relay too (pair.offer)", await wait_for(paired_now, 15), str(await join_state()))
+            names = lambda: sorted(d["name"] for d in (snap().get("remote") or {}).get("devices") or [])
+            check("three phones listed", await wait_for(lambda: len(names()) == 3, 5), str(names()))
+            check("one relay connection for all of them", len(remote.hubs) == 1, str(list(remote.hubs)))
+            await second.stop_lan()
+            await third.stop_lan()
+            state_of = lambda n: next((d for d in (snap().get("remote") or {}).get("devices") or []
+                                       if d["name"] == n), {}).get("link")
+            check("both newer phones reachable through the one relay connection, steadily",
+                  await wait_for(lambda: state_of("Second phone") == "relay"
+                                 and state_of("Third phone") == "relay", 15)
+                  and not await wait_for(lambda: state_of("Second phone") != "relay"
+                                         or state_of("Third phone") != "relay", 4),
+                  f"{state_of('Second phone')} {state_of('Third phone')}")
+            status, body = await call("POST", "/api/downloads", {"url": f"{base}/small.bin", "target": third.me.id})
+            check("a download reaches a phone through the shared relay connection", status == 200
+                  and await wait_for(lambda: (row(body["gids"][0]) or {}).get("status") == "complete", 15),
+                  str(row(body["gids"][0]) if status == 200 else body))
+            _, shown = await call("POST", "/api/remote/join")
+            _, stopped = await call("DELETE", "/api/remote/join")
+            check("a QR code can be put away", stopped["state"] == "cancelled" and "svg" not in stopped)
+            for extra in (second, third):
+                await call("DELETE", f"/api/remote/device/{extra.me.id}")
+                await extra.stop()
+            check("back to the one phone", await wait_for(lambda: len(names()) == 1, 5), str(names()))
+
             # ---- persistence and unpairing --------------------------------------------------------
             state_file = Path(os.environ["XDG_DATA_HOME"]) / "aria-download-manager" / "remote" / "state.json"
             check("pairing is saved", await wait_for(lambda: state_file.exists(), 5))

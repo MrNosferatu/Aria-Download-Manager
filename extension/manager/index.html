@@ -244,10 +244,25 @@
             control them here.</p>
           <div id="phone-devices" class="phone-devices"></div>
           <button type="button" class="btn btn-sm btn-text" id="phone-pair-more" hidden>Pair another phone</button>
-          <div class="phone-pair">
-            <label class="field"><span>Pairing link <small>from the phone: Pair with a computer</small></span>
-              <input id="phone-link" placeholder="adm-pair:1?…" spellcheck="false" autocomplete="off"></label>
-            <button type="button" class="btn btn-tonal" id="phone-pair-btn">Pair</button>
+          <div id="phone-pairing">
+            <div class="phone-qr-row">
+              <button type="button" class="btn btn-primary" id="phone-qr-btn">Pair with a QR code</button>
+              <span class="hint">or paste the link the phone shows</span>
+            </div>
+            <div class="phone-qr" id="phone-qr" hidden>
+              <div class="phone-qr-img" id="phone-qr-img"></div>
+              <div class="phone-qr-text">
+                <b>Scan it with the phone</b>
+                <p class="hint">On the phone: Settings → Computers → Scan a computer's QR code.</p>
+                <p class="hint" id="phone-qr-state"></p>
+                <button type="button" class="btn btn-sm btn-text" id="phone-qr-cancel">Cancel</button>
+              </div>
+            </div>
+            <div class="phone-pair">
+              <label class="field"><span>Pairing link <small>from the phone: Pair with a computer</small></span>
+                <input id="phone-link" placeholder="adm-pair:1?…" spellcheck="false" autocomplete="off"></label>
+              <button type="button" class="btn btn-tonal" id="phone-pair-btn">Pair</button>
+            </div>
           </div>
           <p id="phone-pair-status" class="hint"></p>
           <label class="field" id="phone-sendto-row" hidden>

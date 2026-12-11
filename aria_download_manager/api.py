@@ -1393,7 +1393,8 @@ def create_app(cfg: Config) -> FastAPI:
 
     #: send_to: where downloads go when nothing chose ("" this computer, a
     #: paired phone's id, or "phone" for the only one).
-    REMOTE_SETTINGS = {"auto_copy": bool, "copy_dir": str, "folder": str, "send_to": str}
+    REMOTE_SETTINGS = {"auto_copy": bool, "copy_dir": str, "folder": str, "send_to": str,
+                       "relay": str, "relay_token": str}
 
     @app.get("/api/remote/settings")
     async def remote_settings():
@@ -1424,6 +1425,23 @@ def create_app(cfg: Config) -> FastAPI:
         device = await _remote().pair(req.link)
         poller.poke()
         return {"ok": True, "device": device}
+
+    # Pairing from a QR code this computer shows; the phone scans it.
+    @app.post("/api/remote/join")
+    async def remote_join_start():
+        eng = _remote()
+        if not eng._started:
+            raise HTTPException(409, "remote downloads are off (remote.enabled)")
+        return await eng.join.start()
+
+    @app.get("/api/remote/join")
+    async def remote_join_status():
+        return _remote().join.status()
+
+    @app.delete("/api/remote/join")
+    async def remote_join_stop():
+        await _remote().join.stop("cancelled")
+        return _remote().join.status()
 
     @app.delete("/api/remote/device/{device_id}")
     async def remote_unpair(device_id: str):

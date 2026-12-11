@@ -1775,7 +1775,7 @@ const AGO = (t) => {
 function foldPairing() {
   const paired = pairedPhones().length > 0;
   const open = !paired || S.pairOpen;
-  $('.phone-pair').hidden = !open;
+  $('#phone-pairing').hidden = !open;
   $('#phone-pair-more').hidden = open;
 }
 
@@ -1831,7 +1831,67 @@ async function loadPhoneSettings() {
   } catch { /* an older manager: the section just shows the devices */ }
 }
 
+//: Pairing from a QR code this computer shows (remote/join.py): shown,
+//: then watched each second until the phone has paired, or it ran out.
+let qrTimer = null;
+
+function stopQrWatch() {
+  clearInterval(qrTimer);
+  qrTimer = null;
+}
+
+function renderQr(j) {
+  const box = $('#phone-qr');
+  const state = $('#phone-qr-state');
+  if (j.state === 'waiting' || j.state === 'pairing') {
+    box.hidden = false;
+    const img = $('#phone-qr-img');
+    if (j.svg && img._svg !== j.svg) { img.innerHTML = j.svg; img._svg = j.svg; }
+    if (j.state === 'pairing') {
+      state.textContent = 'The phone answered · pairing…';
+    } else {
+      const left = Math.max(0, Math.round(j.expires - Date.now() / 1000));
+      const ways = [j.lan?.length ? 'on this Wi-Fi' : '', j.relay ? 'through the relay' : ''].filter(Boolean).join(' or ');
+      state.textContent = `Waiting for the phone${ways ? ` (${ways})` : ''} · ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')} left`;
+    }
+    return;
+  }
+  stopQrWatch();
+  box.hidden = true;
+  $('#phone-qr-img')._svg = '';
+  if (j.state === 'paired') {
+    $('#phone-pair-status').textContent = '';
+    S.pairOpen = false;
+    toast(`Paired with ${j.device?.name || 'the phone'}`, 'ok');
+    loadPhoneSettings();
+  } else if (j.state === 'failed') {
+    $('#phone-pair-status').textContent = j.error || 'Pairing failed';
+  } else if (j.state === 'expired') {
+    $('#phone-pair-status').textContent = 'The QR code expired. Show a new one to try again.';
+  }
+}
+
+async function showQr() {
+  $('#phone-pair-status').textContent = '';
+  try {
+    renderQr(await api('/api/remote/join', { method: 'POST' }));
+  } catch (err) {
+    toast(err.message, 'error');
+    return;
+  }
+  stopQrWatch();
+  qrTimer = setInterval(async () => {
+    try { renderQr(await api('/api/remote/join')); } catch { /* next second */ }
+  }, 1000);
+}
+
 function wirePhone() {
+  $('#phone-qr-btn').addEventListener('click', showQr);
+  $('#phone-qr-cancel').addEventListener('click', async () => {
+    stopQrWatch();
+    $('#phone-qr').hidden = true;
+    await api('/api/remote/join', { method: 'DELETE' }).catch(() => {});
+  });
   $('#phone-pair-more').addEventListener('click', () => {
     S.pairOpen = true;
     foldPairing();

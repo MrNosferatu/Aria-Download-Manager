@@ -232,6 +232,15 @@ def bucketize(states: list[int], buckets: int = 256) -> list[int]:
     return out
 
 
+def _stamp(value) -> float | None:
+    """A qBittorrent time, or None for its "never" (-1, 0, or 2^32-1 in old builds)."""
+    try:
+        value = int(value or 0)
+    except (TypeError, ValueError):
+        return None
+    return value if 0 < value < time.time() + 86400 else None
+
+
 def status_of(state: str) -> str:
     if state in STOPPED_UP:
         return "complete"
@@ -867,8 +876,8 @@ class QBEngine:
             "firstLastPiece": bool(t.get("f_l_piece_prio")),
             "qbState": state,
             # qBittorrent's own clock: kept across restarts and re-checks.
-            "addedOn": int(t.get("added_on") or 0) or None,
-            "completedOn": int(t.get("completion_on") or 0) if int(t.get("completion_on") or 0) > 0 else None,
+            "addedOn": _stamp(t.get("added_on")),
+            "completedOn": _stamp(t.get("completion_on")),
         }
         prio = int(t.get("priority") or 0)
         if status == "waiting" and prio > 0:
