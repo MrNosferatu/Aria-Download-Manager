@@ -99,8 +99,9 @@ More in [dms-plugin/README.md](dms-plugin/README.md).
 - Removing an unfinished download deletes its partial file; a finished one asks
   whether to keep the file.
 - **Download on your phone:** pair an Android phone running the downloader
-  (*Settings → Phone*, paste the link it shows), then pick it under *Download
-  on* in the download dialog. It fetches the file with this browser's cookies;
+  (*Settings → Phone → Pair with a QR code*, scan it with the phone; or paste
+  the link the phone shows), then pick it under *Download on* in the download
+  dialog. It fetches the file with this browser's cookies;
   you follow, pause, resume and remove it here. On the same network it is
   reached directly and finished files are copied back; away from it, through a
   small [relay](relay/README.md) on your own server, which also holds downloads

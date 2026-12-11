@@ -316,9 +316,16 @@ rules:
 # into copy_dir (blank: the download folder). send_to: where every download
 # goes unless the dialog chooses ("" this computer, a paired phone's id, or
 # "phone" for the only one) — captured, dialog or not, added here or in the widget.
+# Pairing with a QR code: while it is shown (5 minutes at most) the manager
+# listens on join_port on the LAN, the only time it listens on the network; a
+# phone on another network answers through relay / relay_token (blank: the
+# relay a paired phone already uses).
 remote:
   enabled: true
   send_to: ""
   folder: ""
   auto_copy: true
   copy_dir: ""
+  join_port: 7340
+  relay: ""
+  relay_token: ""

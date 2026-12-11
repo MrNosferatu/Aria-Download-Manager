@@ -41,6 +41,7 @@ WORK = Path(os.environ.get("E2E_DIR", "/tmp/adm-android-e2e"))
 RELAY_PORT = int(os.environ.get("RELAY_PORT", "17340"))
 WEB_PORT = int(os.environ.get("WEB_PORT", "17341"))
 LAN_FWD = int(os.environ.get("LAN_FWD", "17339"))
+RELAY_TOKEN = os.environ.get("RELAY_TOKEN", "")
 RELAY_URL = os.environ.get("RELAY_URL", "")  # e.g. wss://adm.example.org/adm/relay: use that one instead
 
 
@@ -149,7 +150,12 @@ async def main_async() -> None:
         relay_runner = web.AppRunner(relay_app)
         await relay_runner.setup()
         await web.TCPSite(relay_runner, "0.0.0.0", RELAY_PORT).start()
-    (WORK / "relay_phone.txt").write_text(RELAY_URL or f"ws://10.0.2.2:{RELAY_PORT}{adm_relay.PATH}")
+    # The relay as the phone sees it: this machine's LAN address, which this
+    # machine reaches as well (a link the phone hands over is used as is).
+    from aria_download_manager.remote import join as joinmod
+    host_ip = (joinmod.lan_addresses() or ["10.0.2.2"])[0]
+    relay_phone = RELAY_URL or f"ws://{host_ip}:{RELAY_PORT}{adm_relay.PATH}"
+    (WORK / "relay_phone.txt").write_text(relay_phone)
 
     rpc_port = free_port()
     httpd, _fake = serve(rpc_port, secret="s")
@@ -325,6 +331,47 @@ async def main_async() -> None:
             dev_id = device().get("id")
             status, body = await call("DELETE", f"/api/remote/device/{dev_id}")
             check("unpairing", status == 200, str(body))
+
+            # ---- pairing from the computer's QR code -----------------------------------------
+            async def join_state():
+                return (await call("GET", "/api/remote/join"))[1]
+
+            async def joined():
+                return (await join_state()).get("state") == "paired"
+
+            def open_on_phone(link: str) -> None:
+                # As the camera or Lens would hand it over (the in-app scanner
+                # calls the same joinComputer).
+                adb("shell", f"am start -a android.intent.action.VIEW -d '{link}'")
+
+            await asyncio.sleep(2)
+            status, shown = await call("POST", "/api/remote/join")
+            check("a QR code to show, with this machine's LAN address",
+                  status == 200 and shown.get("lan") and shown.get("svg", "").startswith("<svg"), str(shown)[:300])
+            open_on_phone(shown["link"])
+            check("the phone pairs from it over the LAN, accepting on its own",
+                  await wait_for(joined, 60), str(await join_state()))
+            check("the re-paired phone shows on the LAN",
+                  await wait_for(lambda: device().get("link") == "lan", 60), str(device()))
+            status, body = await call("POST", "/api/intake/add", {
+                "url": f"{base}/small.bin", "target": "phone", "filename": "after-qr.bin"})
+            gid6 = (body.get("gids") or [None])[0]
+            check("a download after pairing by QR finishes",
+                  await wait_for(lambda: (row(gid6) or {}).get("status") == "complete", 90), str(row(gid6)))
+
+            status, _ = await call("DELETE", f"/api/remote/device/{device().get('id')}")
+            await asyncio.sleep(2)
+            joinmod.lan_addresses = lambda: []  # as if on another network
+            await call("POST", "/api/remote/settings", {"relay": relay_phone, "relay_token": RELAY_TOKEN})
+            status, shown = await call("POST", "/api/remote/join")
+            check("a relay-only QR code", status == 200 and not shown.get("lan") and shown.get("relay"),
+                  str(shown)[:300])
+            open_on_phone(shown["link"])
+            check("the phone pairs from it through the relay (pair.offer)",
+                  await wait_for(joined, 90), str(await join_state()))
+            check("and is reachable", await wait_for(lambda: device().get("link") in ("lan", "relay"), 60),
+                  str(device()))
+            status, body = await call("DELETE", f"/api/remote/device/{device().get('id')}")
             (WORK / "done.flag").write_text("1")
     finally:
         runner.stop()

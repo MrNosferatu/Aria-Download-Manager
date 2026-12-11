@@ -156,6 +156,33 @@ adm-pair:1?id=<id>&pk=<ed25519 pk b64url>&lan=<ip:port>&relay=<wss url>&code=<6 
 
 The code is single-use and valid 5 minutes.
 
+#### The other way round: QR shown by the manager
+
+A computer cannot scan, so the manager can show a QR for the phone to scan
+instead (`aria_download_manager/remote/join.py`):
+
+```
+adm-join:1?id=<id>&pk=<ed25519 pk b64url>&lan=<ip:port>[,<ip:port>…]&relay=<wss url>&token=<relay token>&secret=<one-time>&name=<host>
+```
+
+The phone makes a pairing code and its `adm-pair` link as above, remembers the
+manager's id, and hands the link over with the secret, either way:
+
+- LAN: `POST http://<lan>/adm/join` `{secret, link}` → `200 {ok, name}` or
+  `403 {ok: false, error}`. The manager listens there only while the QR is
+  shown (5 minutes at most, closed once used).
+- Relay: an envelope `pair.offer` `{secret, link}` to the manager's id,
+  carrying `pk` like `pair.request`; the link's key must be the sender's.
+
+The secret is single use. The manager then pairs with the link as if pasted
+(`pair.request`), and the phone accepts without asking, since the request comes
+from the manager it scanned. A phone with no relay set takes the QR's.
+Any app may open an `adm-join:` link (the camera, Lens): the Android agent
+registers the scheme.
+
+The relay keeps one connection per identity (the newest wins), so the manager
+keeps one connection per relay for all its phones.
+
 ### Jobs
 
 A job is one download on the phone. `job_id` is chosen by the **manager** (uuid4),
