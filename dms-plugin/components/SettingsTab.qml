@@ -55,6 +55,7 @@ Item {
         ["max-overall-upload-limit", "Upload speed limit", "text", "Torrents only. Blank means no limit"],
         ["slow-mode-limit", "Slow mode speed", "text", "The cap Slow mode (in the menu) puts on every download"],
         ["download-only", "Torrents: download only", "bool", "Never seed: at most 1 B/s up while downloading, and stop the moment it finishes"],
+        ["app-autostart", "Open the manager window at login", "bool", "The window as a desktop app (needs Quickshell). It starts the manager too if it is not running"],
         ["continue", "Resume files from other programs", "bool", "Your downloads always resume. On, a file already in the folder with the same name is taken for a partial copy and written over; off, the new one gets a numbered name"]
     ]
 
@@ -79,6 +80,10 @@ Item {
         {
             "title": "BitTorrent",
             "options": [["download-only", "Download only, never seed", "bool"], ["torrent-max-active-downloads", "Torrents downloading at once (0 = no limit)", "number"], ["torrent-max-active-seeding", "Torrents seeding at once (0 = no limit)", "number"], ["torrent-max-active", "Torrents active in total (0 = no limit)", "number"], ["follow-torrent", "Start downloaded torrents automatically", "bool"], ["bt-max-peers", "Peers per torrent", "number"], ["seed-ratio", "Seed until this ratio", "text"], ["seed-time", "Seed for this long (min)", "text"], ["enable-dht", "Use DHT", "bool"], ["bt-max-open-files", "Open files at once", "number"]]
+        },
+        {
+            "title": "App",
+            "options": [["app-autostart", "Open the manager window at login", "bool"]]
         }
     ]
 
@@ -774,7 +779,7 @@ Item {
 
         fadeEdges: false
         // Fades the content itself: DMS's fade paints a band on a translucent window.
-        layer.enabled: contentHeight > height + 1
+        layer.enabled: contentHeight > height + 1 && GraphicsInfo.api !== GraphicsInfo.Software
         layer.effect: EdgeFade {
             target: flick
         }

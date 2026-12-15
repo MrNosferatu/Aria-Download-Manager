@@ -15,6 +15,8 @@ Singleton {
     id: root
 
     readonly property string pluginId: "ariaDownloadManager"
+    //: Set by the standalone app (app/shell.qml): a window with no bar behind it.
+    property bool standalone: false
     readonly property var cfg: SettingsData.pluginSettings[pluginId] || ({})
 
     //: A visible popout pings once a second. Counting open/close events instead

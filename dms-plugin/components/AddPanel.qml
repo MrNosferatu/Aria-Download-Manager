@@ -61,8 +61,14 @@ Column {
         loadFolders("", "")
         loadPhones()
     }
-    onVisibleChanged: if (visible)
-                          loadPhones()
+    //: Opening it puts the cursor in the links box, ready for Ctrl V.
+    onVisibleChanged: {
+        if (!visible)
+            return
+        loadPhones()
+        if (stage === "form")
+            Qt.callLater(() => urisField.focusInput())
+    }
 
     // ---- where it downloads: this computer or a paired phone -----------------
     //: Paired phones; the row shows only when there is one. `target` starts on

@@ -6,12 +6,15 @@
 #   - the browser extension's native-messaging bridge
 #   - a desktop entry that opens .torrent files and magnet links in the manager
 #   - the DankMaterialShell plugin, when DMS is installed
+#   - the manager window as a desktop app (needs Quickshell), in the app menu
+#     and opened at login (not on DMS, where the bar has it; Settings changes it)
 # Safe to run again (after a git pull, or a move of the checkout).
 #
 #   ./install.sh               install, asking before anything that needs sudo
 #   ./install.sh -y            install, answering yes
 #   ./install.sh --dry-run     print what would be done, change nothing
-#   ./install.sh --uninstall   remove the service, bridge, file handler, plugin link
+#   ./install.sh --no-autostart  do not open the window at login
+#   ./install.sh --uninstall   remove the service, bridge, file handler, plugin link, app entries
 #                              (downloads, history and settings are kept)
 set -euo pipefail
 
@@ -22,18 +25,22 @@ UNIT="$UNIT_DIR/aria-download-manager.service"
 DMS_PLUGIN="$HOME/.config/dms/plugins/ariaDownloadManager"
 HOST=aria_download_manager
 DESKTOP_ID=aria-download-manager.desktop
+FONT_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/fonts/aria-download-manager"
+FONT_CSS='https://fonts.googleapis.com/css2?family=Material+Symbols+Rounded:opsz,wght,FILL,GRAD@24,400,0..1,0'
 OPEN_TYPES=(application/x-bittorrent x-scheme-handler/magnet application/metalink4+xml application/metalink+xml)
 RELEASES=https://github.com/MrNosferatu/Aria-Download-Manager/releases
 
 YES=0
 DRY=0
 UNINSTALL=0
+AUTOSTART=1
 for arg in "$@"; do
   case "$arg" in
     -y | --yes) YES=1 ;;
     --dry-run) DRY=1 ;;
     --uninstall) UNINSTALL=1 ;;
-    -h | --help) sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    --no-autostart) AUTOSTART=0 ;;
+    -h | --help) sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "unknown option: $arg (see --help)" >&2; exit 2 ;;
   esac
 done
@@ -54,11 +61,16 @@ have() { command -v "$1" >/dev/null 2>&1; }
 # ---------------------------------------------------------------- uninstall
 if ((UNINSTALL)); then
   say "Stopping and removing the service"
+  run rm -f "${XDG_CONFIG_HOME:-$HOME/.config}/autostart/aria-download-manager-service.desktop"
   if [[ -f "$UNIT" ]]; then
     run systemctl --user disable --now aria-download-manager.service || true
     run rm -f "$UNIT"
     run systemctl --user daemon-reload
   fi
+  # Without systemd the app's launcher started it, from this checkout.
+  for pid in $(pgrep -f -- "-m aria_download_manager\$" || true); do
+    [[ "$(readlink "/proc/$pid/cwd" 2>/dev/null)" == "$ROOT" ]] && run kill "$pid"
+  done
   say "Removing the browser bridge"
   for f in "$HOME/.mozilla/native-messaging-hosts/$HOST.json" \
            "$HOME/.librewolf/native-messaging-hosts/$HOST.json" \
@@ -66,11 +78,15 @@ if ((UNINSTALL)); then
            "$HOME"/.config/*/*/NativeMessagingHosts/"$HOST".json; do
     [[ -f "$f" ]] && run rm -f "$f"
   done
-  run rm -f "$HOME/.local/share/aria-download-manager/native-host"
+  run rm -f "${XDG_DATA_HOME:-$HOME/.local/share}/aria-download-manager/native-host"
   say "Removing the .torrent / magnet handler"
   run rm -f "${XDG_DATA_HOME:-$HOME/.local/share}/applications/$DESKTOP_ID" \
-            "$HOME/.local/share/aria-download-manager/open"
+            "${XDG_DATA_HOME:-$HOME/.local/share}/aria-download-manager/open"
   have update-desktop-database && run update-desktop-database "${XDG_DATA_HOME:-$HOME/.local/share}/applications" || true
+  say "Removing the app's menu and login entries"
+  run rm -f "${XDG_DATA_HOME:-$HOME/.local/share}/applications/aria-download-manager-app.desktop" \
+            "${XDG_CONFIG_HOME:-$HOME/.config}/autostart/aria-download-manager-app.desktop"
+  run rm -rf "$FONT_DIR"
   if [[ -L "$DMS_PLUGIN" && "$(readlink -f "$DMS_PLUGIN")" == "$ROOT/dms-plugin" ]]; then
     say "Removing the DankBar plugin link"
     run rm -f "$DMS_PLUGIN"
@@ -150,22 +166,47 @@ if [[ ! -f config.yaml ]]; then
 fi
 
 # ---------------------------------------------------------------- service
-say "Installing the systemd user service"
-unit_text=$(sed -e "s|^Documentation=.*|Documentation=file:$ROOT/README.md|" \
-                -e "s|^WorkingDirectory=.*|WorkingDirectory=$ROOT|" \
-                -e "s|^ExecStart=.*|ExecStart=$PY -m aria_download_manager|" \
-                systemd/aria-download-manager.service)
-if ((DRY)); then
-  note "[dry-run] write $UNIT:"
-  printf '%s\n' "$unit_text" | sed 's/^/      /'
+SERVICE_AUTOSTART="${XDG_CONFIG_HOME:-$HOME/.config}/autostart/aria-download-manager-service.desktop"
+HAS_SYSTEMD=0
+have systemctl && systemctl --user show-environment >/dev/null 2>&1 && HAS_SYSTEMD=1
+if ((HAS_SYSTEMD)); then
+  say "Installing the systemd user service"
+  unit_text=$(sed -e "s|^Documentation=.*|Documentation=file:$ROOT/README.md|" \
+                  -e "s|^WorkingDirectory=.*|WorkingDirectory=$ROOT|" \
+                  -e "s|^ExecStart=.*|ExecStart=$PY -m aria_download_manager|" \
+                  systemd/aria-download-manager.service)
+  if ((DRY)); then
+    note "[dry-run] write $UNIT:"
+    printf '%s\n' "$unit_text" | sed 's/^/      /'
+  else
+    mkdir -p "$UNIT_DIR"
+    printf '%s\n' "$unit_text" > "$UNIT"
+  fi
+  run systemctl --user daemon-reload
+  run systemctl --user enable aria-download-manager.service
+  # restart rather than start, so a re-run picks up a pull or a moved checkout
+  run systemctl --user restart aria-download-manager.service
+  [[ -f "$SERVICE_AUTOSTART" ]] && run rm -f "$SERVICE_AUTOSTART"
 else
-  mkdir -p "$UNIT_DIR"
-  printf '%s\n' "$unit_text" > "$UNIT"
+  # No systemd user session (OpenRC, runit, s6…): the desktop's autostart
+  # starts the manager at login instead, and the app's launcher starts it now.
+  say "Starting the manager at login (no systemd user session)"
+  if ((DRY)); then
+    note "[dry-run] write $SERVICE_AUTOSTART"
+  else
+    mkdir -p "$(dirname "$SERVICE_AUTOSTART")"
+    cat > "$SERVICE_AUTOSTART" <<ENTRY
+[Desktop Entry]
+Type=Application
+Name=Aria Download Manager (background)
+Comment=Starts the download manager the browser extension and the window talk to
+Exec="$ROOT/app/aria-download-manager-app" --manager-only
+Terminal=false
+NoDisplay=true
+ENTRY
+  fi
+  run "$ROOT/app/aria-download-manager-app" --manager-only
 fi
-run systemctl --user daemon-reload
-run systemctl --user enable aria-download-manager.service
-# restart rather than start, so a re-run picks up a pull or a moved checkout
-run systemctl --user restart aria-download-manager.service
 
 # ---------------------------------------------------------------- browser bridge
 say "Registering the browser extension's bridge"
@@ -202,12 +243,56 @@ if have dms && [[ -d "$HOME/.config/dms" ]]; then
   note "Add it to the bar in DMS Settings → DankBar."
 fi
 
+# ---------------------------------------------------------------- the app
+# The same manager window as the bar's, on any desktop: app/ run by Quickshell.
+say "Installing the manager window as an app"
+if have quickshell || have qs; then
+  note "quickshell     found"
+else
+  note "Quickshell is not installed, so the window cannot open yet. Install the"
+  note "'quickshell' package (Arch, Fedora COPR, NixOS, Gentoo GURU; see"
+  note "https://quickshell.org/docs/guide/install-setup), then open the app from"
+  note "the menu. The manager and the browser extension work without it."
+fi
+if [[ -s "$FONT_DIR/MaterialSymbolsRounded.ttf" ]] || fc-list 2>/dev/null | grep -q "Material Symbols Rounded"; then
+  note "icon font      found"
+elif ((DRY)); then
+  note "[dry-run] download Material Symbols Rounded to $FONT_DIR"
+else
+  # Its icons are this font's ligatures; Google Fonts serves it under the
+  # Apache License 2.0.
+  url=$(curl -fsSL -A "curl" "$FONT_CSS" 2>/dev/null | grep -o 'https://[^)]*\.ttf' | head -n1 || true)
+  if [[ -n "$url" ]] && mkdir -p "$FONT_DIR" && curl -fsSL "$url" -o "$FONT_DIR/MaterialSymbolsRounded.ttf"; then
+    have fc-cache && fc-cache -f "$FONT_DIR" >/dev/null 2>&1 || true
+    note "icon font      installed to $FONT_DIR"
+  else
+    note "Could not download the icon font (Material Symbols Rounded); the window"
+    note "shows no icons until it is installed. Run this again when online."
+  fi
+fi
+app_args=(--install-app)
+# DMS users already have the manager on the bar: no window at login unless
+# they turn it on (Settings → App).
+if ((!AUTOSTART)) || [[ -L "$DMS_PLUGIN" ]]; then
+  app_args+=(--no-autostart)
+fi
+if ((DRY)); then
+  run "$PY" -m aria_download_manager "${app_args[@]}"
+else
+  "$PY" -m aria_download_manager "${app_args[@]}" | sed 's/^/    /'
+fi
+
 # ---------------------------------------------------------------- done
 say "Done. The manager runs now and at every login."
+note "Its window: \"Aria Download Manager\" in the app menu, or $ROOT/app/aria-download-manager-app"
 note "Last step, the browser extension:"
 note "  Firefox:  open the .xpi from $RELEASES"
 note "  Chromium: chrome://extensions → Developer mode → Load unpacked →"
 note "            $ROOT/extension, then run ./install.sh again (it registers"
 note "            the bridge for the extension it finds there)."
 note "  Restart the browser once afterwards."
-note "Status: systemctl --user status aria-download-manager"
+if ((HAS_SYSTEMD)); then
+  note "Status: systemctl --user status aria-download-manager"
+else
+  note "Its log: ${XDG_STATE_HOME:-$HOME/.local/state}/aria-download-manager/manager.log"
+fi

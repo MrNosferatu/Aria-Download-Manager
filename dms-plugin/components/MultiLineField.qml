@@ -8,6 +8,10 @@ Rectangle {
     id: root
 
     property alias text: edit.text
+
+    function focusInput() {
+        edit.forceActiveFocus()
+    }
     property string placeholderText: ""
     property int minimumHeight: 64
     //: Links read best in a fixed-width face.

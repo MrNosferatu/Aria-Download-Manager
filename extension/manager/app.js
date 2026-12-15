@@ -2041,6 +2041,7 @@ const SIMPLE_OPTIONS = [
   ['max-overall-upload-limit', 'Upload speed limit', 'text', 'Torrents only. Blank means no limit.'],
   ['slow-mode-limit', 'Slow mode speed', 'text', 'The cap Slow mode (in the header and the popup) puts on every download.'],
   ['download-only', 'Torrents: download only', 'bool', 'Never seed: at most 1 B/s up while downloading, and stop the moment it finishes.'],
+  ['app-autostart', 'Open the manager window at login', 'bool', 'The manager window as a desktop app (needs Quickshell). It starts the manager too if it is not running.'],
   ['continue', 'Resume files from other programs', 'bool', 'Your downloads always resume. On, a file already in the folder with the same name is taken for a partial copy and written over; off, the new one gets a numbered name.'],
 ];
 
@@ -2095,6 +2096,9 @@ const OPTION_GROUPS = [
     ['seed-time', 'Seed for this long (min)', 'text'],
     ['enable-dht', 'Use DHT', 'bool'],
     ['bt-max-open-files', 'Open files at once', 'number'],
+  ]],
+  ['App', [
+    ['app-autostart', 'Open the manager window at login', 'bool', 'The manager window as a desktop app (needs Quickshell). It starts the manager too if it is not running.'],
   ]],
 ];
 

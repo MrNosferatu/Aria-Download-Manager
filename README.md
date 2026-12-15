@@ -1,8 +1,8 @@
 # Aria Download Manager
 
 A download manager for Linux built on **aria2c** (and **qBittorrent** for
-torrents), driven from a browser extension and, optionally, a
-[DankMaterialShell](https://danklinux.com) bar widget.
+torrents), driven from a browser extension and a manager window that runs on
+any Linux desktop, or as a [DankMaterialShell](https://danklinux.com) bar widget.
 
 - Takes over the browser's downloads, cookies and all, so login-protected
   files and JavaScript-triggered downloads just land in the queue.
@@ -21,7 +21,7 @@ torrents), driven from a browser extension and, optionally, a
 ```
 Extension ──native messaging──→ bridge ──┐
                                          ├─ Unix socket ─→ manager ─→ aria2c / qBittorrent
-DankBar widget (optional) ───────────────┘
+Manager window / DankBar widget ─────────┘
 ```
 
 The manager opens no network port: it listens only on a user-only Unix socket
@@ -41,13 +41,16 @@ The installer, safe to run again after a `git pull`:
 1. installs **aria2** with pacman, apt or dnf (asking first), and offers
    **qbittorrent-nox** (torrent priorities) and **ffmpeg** (streamed video);
 2. installs the Python dependencies into `.venv` if the system Python lacks them;
-3. starts the manager as a systemd user service, now and at every login;
+3. starts the manager now and at every login: as a systemd user service, or
+   through the desktop's autostart where there is no systemd (OpenRC, runit…);
 4. registers the extension's native-messaging bridge;
 5. registers a handler for `.torrent` files, magnet links and metalinks, and
    offers to make it the default for them;
-6. links and enables the DankBar plugin if DankMaterialShell is installed.
+6. links and enables the DankBar plugin if DankMaterialShell is installed;
+7. adds the manager window to the app menu, opened at login (see below).
 
-`./install.sh --dry-run` shows what it would do; `-y` skips the questions.
+`./install.sh --dry-run` shows what it would do; `-y` skips the questions;
+`--no-autostart` keeps the window from opening at login.
 
 ### The browser extension
 
@@ -60,6 +63,27 @@ The installer, safe to run again after a `git pull`:
 
 Restart the browser once. Flatpak and Snap browsers cannot start the bridge;
 use a native package.
+
+### The manager window
+
+The DankBar widget's manager, as an app of its own on any desktop (GNOME, KDE,
+Xfce, Hyprland, Sway, niri…, Wayland or X11). It needs
+[Quickshell](https://quickshell.org/docs/guide/install-setup) (the `quickshell`
+package on Arch, NixOS, Fedora COPR, Gentoo GURU); the installer also fetches
+its icon font. Open *Aria Download Manager* from the app menu, or:
+
+```sh
+app/aria-download-manager-app               # open it, or raise the open one
+app/aria-download-manager-app --quit        # close it (the manager keeps running)
+app/aria-download-manager-app --manager-only  # start the manager if it is not running
+```
+
+It starts the manager first if it is not running. **Settings → App → Open the
+manager window at login** (on by default; off where DankMaterialShell is
+installed, since the bar has it) decides whether it opens at login. Off, only
+the window stays closed: the manager still starts at login. It follows the
+desktop's light or dark scheme; `"appTheme": "light"` or `"dark"` in
+`~/.config/aria-download-manager/app.json` fixes one.
 
 ### The DankBar widget
 
@@ -141,7 +165,9 @@ Everything is editable in the UI; it is stored in `config.yaml` (created from
 | Symptom | Fix |
 | --- | --- |
 | Extension: "the native host is not installed" | run `./install.sh` (or `python3 -m aria_download_manager --install-native-host`), restart the browser |
-| "Aria Download Manager is not running" | `systemctl --user status aria-download-manager`; logs with `journalctl --user -u aria-download-manager` |
+| "Aria Download Manager is not running" | `systemctl --user status aria-download-manager`; logs with `journalctl --user -u aria-download-manager` (without systemd: `~/.local/state/aria-download-manager/manager.log`) |
+| The manager window does not open | `quickshell` is not installed, or run `quickshell -p app` from the checkout to see its errors |
+| The window shows no icons | the icon font is missing: run `./install.sh` again while online |
 | `aria2c exited during startup` | usually a bad option in `aria2.options`; see `~/.local/share/aria-download-manager/aria2.log` |
 | A download still lands in the browser | capture is off, the site is excluded in Settings, or it is a `blob:`/`data:` URL aria2 cannot fetch |
 | Opening a .torrent starts another torrent client | it is still the default: `xdg-mime query default application/x-bittorrent`, then the `xdg-mime default` line under *Using it* |
@@ -154,8 +180,8 @@ Everything is editable in the UI; it is stored in `config.yaml` (created from
 ./install.sh --uninstall
 ```
 
-Removes the service, the bridge, the .torrent / magnet handler and the plugin link; your downloads, settings
-and history stay.
+Removes the service, the bridge, the .torrent / magnet handler, the plugin link and the app's menu and
+login entries; your downloads, settings and history stay.
 
 ## Development
 
@@ -177,7 +203,8 @@ The extension is released automatically: a push to `main` with a new version in
 ```
 aria_download_manager/  the manager: API, socket, aria2 and qBittorrent, rules, history
 extension/              browser extension (Firefox + Chromium, MV3) and the manager page
-dms-plugin/             DankMaterialShell widget
+dms-plugin/             DankMaterialShell widget, and the manager window's QML
+app/                    the manager window as an app: Quickshell config with stand-ins for DMS
 systemd/                user service template (install.sh fills in the paths)
 tests/                  suites, fake aria2, UI render harness
 ```

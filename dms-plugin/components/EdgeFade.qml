@@ -12,9 +12,12 @@ import qs.Common
 //:     DankFlickable {
 //:         id: flick
 //:         fadeEdges: false
-//:         layer.enabled: contentHeight > height + 1
+//:         layer.enabled: contentHeight > height + 1 && GraphicsInfo.api !== GraphicsInfo.Software
 //:         layer.effect: EdgeFade { target: flick }
 //:     }
+//:
+//: MultiEffect needs a GPU scene graph: under the software renderer (no GL,
+//: some VMs) the layer draws nothing, so the fade is left off there.
 MultiEffect {
     id: effect
 

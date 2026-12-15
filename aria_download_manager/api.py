@@ -43,6 +43,7 @@ from .config import DEFAULT_STATE_DIR
 from . import routing as routing_mod
 from . import seeding
 from . import slowmode
+from . import appstart
 
 VERSION = "1.1.1"
 
@@ -1629,6 +1630,7 @@ def create_app(cfg: Config) -> FastAPI:
             options["max-overall-upload-limit"] = download_only.configured_upload_limit()
         options[slowmode.KEY] = "true" if slow.enabled else "false"
         options[slowmode.LIMIT_KEY] = slow.limit
+        options[appstart.KEY] = "true" if appstart.enabled() else "false"
         if slow.enabled:
             # Live it runs at the slow limit; show the normal one.
             options["max-overall-download-limit"] = slow.configured_limit()
@@ -1644,6 +1646,7 @@ def create_app(cfg: Config) -> FastAPI:
         wanted = options.pop(seeding.KEY, None)
         slow_wanted = options.pop(slowmode.KEY, None)
         slow_limit = options.pop(slowmode.LIMIT_KEY, None)
+        autostart = options.pop(appstart.KEY, None)
         if slow_limit is not None:
             try:
                 slow_limit = slowmode.valid_limit(slow_limit)
@@ -1668,6 +1671,16 @@ def create_app(cfg: Config) -> FastAPI:
             await slow.set(None if slow_wanted is None else slowmode.truthy(slow_wanted), slow_limit)
         slow_applied = {k: v for k, v in ((slowmode.KEY, slow_wanted), (slowmode.LIMIT_KEY, slow_limit))
                         if v is not None}
+        if autostart is not None:
+            on = seeding.truthy(autostart)
+            if on != appstart.enabled():
+                try:
+                    appstart.set_enabled(on)
+                except OSError as exc:
+                    raise HTTPException(500, f"Could not change the login entry: {exc}") from None
+                store.add_event("info", "The manager window opens at login" if on
+                                else "The manager window no longer opens at login")
+            slow_applied[appstart.KEY] = "true" if on else "false"
         if not options:
             applied = {**queue_applied, **slow_applied}
             if wanted is not None:

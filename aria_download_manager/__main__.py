@@ -49,6 +49,22 @@ def build_parser() -> argparse.ArgumentParser:
         "from the file manager or the browser, and exit",
     )
     parser.add_argument(
+        "--install-app",
+        action="store_true",
+        help="add the manager window (app/, needs Quickshell) to the app menu and "
+        "open it at login, and exit; a choice already made in Settings is kept",
+    )
+    parser.add_argument(
+        "--no-autostart",
+        action="store_true",
+        help="with --install-app: do not open the window at login (when not chosen yet)",
+    )
+    parser.add_argument(
+        "--uninstall-app",
+        action="store_true",
+        help="remove the window's menu and login entries, and exit",
+    )
+    parser.add_argument(
         "--chrome-extension-id",
         action="append",
         default=[],
@@ -108,6 +124,17 @@ def main(argv: list[str] | None = None) -> int:
             print(line)
         print("Make it the default with:")
         print(f"  xdg-mime default aria-download-manager.desktop {' '.join(MIME_TYPES)}")
+        return 0
+
+    if args.install_app or args.uninstall_app:
+        from . import appstart
+
+        if args.uninstall_app:
+            appstart.uninstall()
+            print("removed    the window's menu and login entries")
+            return 0
+        for line in appstart.install(autostart=not args.no_autostart):
+            print(line)
         return 0
 
     if args.print_argv:

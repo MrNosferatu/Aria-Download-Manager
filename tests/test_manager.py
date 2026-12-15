@@ -27,9 +27,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 # has to point somewhere disposable before that, not at the real one.
 os.environ["XDG_DATA_HOME"] = tempfile.mkdtemp(prefix="aria-download-manager-test-data-")
 
+from aria_download_manager import appstart  # noqa: E402
 from aria_download_manager.api import clean_options, create_app, piece_map, split_uris  # noqa: E402
 from aria_download_manager.config import Config  # noqa: E402
-from aria_download_manager.config import DEFAULTS  # noqa: E402
+from aria_download_manager.config import DEFAULT_STATE_DIR, DEFAULTS  # noqa: E402
 
 # These suites drive aria2c (real or fake). Torrents would otherwise go to a
 # qbittorrent-nox if one happens to be installed; tests/test_qbittorrent.py
@@ -1124,8 +1125,7 @@ async def test_session_pause(tmp_dir: Path) -> None:
         await asyncio.sleep(0.8)
         check("the poller halts anything that slips past the gate", status(running) == "paused")
 
-        saved = json.loads((Path(os.environ["XDG_DATA_HOME"]) / "aria-download-manager"
-                            / "session.json").read_text())
+        saved = json.loads((DEFAULT_STATE_DIR / "session.json").read_text())
         check("the paused session is saved", saved.get("paused") is True
               and running.gid in saved.get("held", {}), str(saved))
 
@@ -1624,6 +1624,23 @@ async def test_torrent_controls(tmp_dir: Path) -> None:
               fake.global_options["max-overall-download-limit"] == "8M",
               fake.global_options["max-overall-download-limit"])
 
+        # --- the app window at login: one more option to the settings forms
+        appstart.uninstall()
+        _, opts = await get("/api/global/options")
+        check("app-autostart reads false with no login entry", opts.get("app-autostart") == "false",
+              str(opts.get("app-autostart")))
+        status, body = await post("/api/global/options", {"options": {"app-autostart": "true"}})
+        _, opts = await get("/api/global/options")
+        check("switching app-autostart on writes the login entry",
+              status == 200 and appstart.enabled() and opts.get("app-autostart") == "true", json.dumps(body))
+        status, _ = await post("/api/global/options", {"options": {"app-autostart": "false"}})
+        check("switching it off hides the entry, which stays",
+              status == 200 and not appstart.enabled() and appstart.autostart_file().exists())
+        persisted = yaml.safe_load(config_path.read_text())
+        check("it is not saved as an aria2 option",
+              "app-autostart" not in persisted.get("aria2", {}).get("options", {}), json.dumps(persisted))
+        appstart.uninstall()
+
     server.stop()
     with contextlib.suppress(asyncio.TimeoutError):
         await asyncio.wait_for(task, timeout=10)
@@ -1885,6 +1902,38 @@ def test_supervisor_argv(tmp_dir: Path) -> None:
         check("missing binary raises a helpful error", "not found in PATH" in str(exc), str(exc))
 
 
+def test_appstart() -> None:
+    """The app's menu entry and its login entry (XDG autostart)."""
+    appstart.uninstall()
+    check("no login entry: start at login reads off", not appstart.enabled())
+    appstart.install(autostart=True)
+    menu = appstart.menu_file().read_text()
+    login = appstart.autostart_file().read_text()
+    check("install writes the menu entry, without --at-login",
+          "Exec=" in menu and "--at-login" not in menu and "Hidden" not in menu, menu)
+    check("and a login entry, on by default", appstart.enabled() and "--at-login" in login, login)
+    check("the launcher path is quoted for the Exec key",
+          f'Exec="{appstart.LAUNCHER}" --at-login' in login, login)
+    appstart.set_enabled(False)
+    check("off keeps the entry with Hidden=true", not appstart.enabled()
+          and "Hidden=true" in appstart.autostart_file().read_text())
+    appstart.install(autostart=True)
+    check("a reinstall keeps the choice made in Settings", not appstart.enabled())
+    appstart.set_enabled(True)
+    appstart.install(autostart=False)
+    check("either way round", appstart.enabled())
+    appstart.uninstall()
+    appstart.install(autostart=False)
+    check("install --no-autostart writes it off", appstart.autostart_file().exists() and not appstart.enabled())
+    appstart.autostart_file().write_text("[Desktop Entry]\nType=Application\nX-GNOME-Autostart-enabled=false\n")
+    check("an entry GNOME switched off reads off", not appstart.enabled())
+    appstart.uninstall()
+    check("uninstall removes both entries",
+          not appstart.menu_file().exists() and not appstart.autostart_file().exists())
+    check("quoting escapes what the Exec key reserves",
+          appstart._exec_quoted(Path('/a b/$x"y%')) == '"/a b/\\\\$x\\\\"y%%"', appstart._exec_quoted(Path('/a b/$x"y%')))
+
+
 def test_config(tmp_dir: Path) -> None:
     print("\nunit: config")
     path = tmp_dir / "cfg.yaml"
@@ -1931,6 +1980,9 @@ def main() -> int:
         # Every manager started here opens its IPC socket at the default path;
         # keep that away from a real manager running in this session.
         os.environ["XDG_RUNTIME_DIR"] = tmp
+        # The app's menu and login entries go here, not into the real ones.
+        os.environ["XDG_CONFIG_HOME"] = str(tmp_dir / "xdg-config")
+        os.environ["XDG_DATA_HOME"] = str(tmp_dir / "xdg-data")
         for name in ("c1", "c2", "c3", "c4", "c6", "c7", "c8", "c9"):
             (tmp_dir / name).mkdir(parents=True, exist_ok=True)
         test_units()
@@ -1950,6 +2002,7 @@ def main() -> int:
         test_download_only_migration(tmp_dir / "c11")
         test_config(tmp_dir / "c1")
         test_supervisor_argv(tmp_dir / "c2")
+        test_appstart()
         asyncio.run(test_e2e(tmp_dir / "c3"))
         asyncio.run(test_managed(tmp_dir / "c4"))
         asyncio.run(test_slot_preservation(tmp_dir / "c8"))

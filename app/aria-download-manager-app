@@ -1,0 +1,87 @@
+#!/usr/bin/env bash
+# Aria Download Manager's window, the DankBar widget's manager, on any desktop.
+#
+#   aria-download-manager-app             start the manager if it is not running,
+#                                         then open the window (or bring it forward)
+#   aria-download-manager-app --at-login  what the login entry runs: the same, and
+#                                         quiet if Quickshell is missing
+#   aria-download-manager-app --quit      close the window
+#   aria-download-manager-app --manager-only  start the manager if needed, no window
+#
+# Needs Quickshell (https://quickshell.org) for the window; the manager itself
+# does not. The manager is started through its systemd user service when that
+# is installed, otherwise straight from this checkout (run.sh).
+set -uo pipefail
+
+APP=$(dirname "$(readlink -f "$0")")
+ROOT=$(dirname "$APP")
+RUNTIME=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}
+SOCK=${ARIA_DOWNLOAD_MANAGER_SOCKET:-$RUNTIME/aria-download-manager.sock}
+STATE=${XDG_STATE_HOME:-$HOME/.local/state}/aria-download-manager
+AT_LOGIN=0
+QUIT=0
+MANAGER_ONLY=0
+for arg in "$@"; do
+  case "$arg" in
+    --at-login) AT_LOGIN=1 ;;
+    --quit) QUIT=1 ;;
+    --manager-only) MANAGER_ONLY=1 ;;
+    -h | --help) sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    *) echo "unknown option: $arg (see --help)" >&2; exit 2 ;;
+  esac
+done
+
+have() { command -v "$1" >/dev/null 2>&1; }
+say() {
+  echo "$1${2:+: $2}" >&2
+  have notify-send && notify-send --app-name "Aria Download Manager" --icon folder-download "$1" "${2:-}" 2>/dev/null
+  return 0
+}
+
+QS=""
+for candidate in quickshell qs; do
+  if have "$candidate"; then QS=$candidate; break; fi
+done
+
+if ((QUIT)); then
+  [[ -n "$QS" ]] && "$QS" ipc -p "$APP" call aria quit >/dev/null 2>&1
+  exit 0
+fi
+
+# ---- the manager ------------------------------------------------------------
+manager_up() {
+  python3 - "$SOCK" <<'PY' 2>/dev/null
+import socket, sys
+s = socket.socket(socket.AF_UNIX)
+s.settimeout(1)
+s.connect(sys.argv[1])
+PY
+}
+
+if ! manager_up; then
+  if have systemctl && systemctl --user cat aria-download-manager.service >/dev/null 2>&1; then
+    systemctl --user start aria-download-manager.service >/dev/null 2>&1
+  else
+    # No systemd user service (another init, or never installed): run it from
+    # the checkout, detached, its output kept for when something goes wrong.
+    mkdir -p "$STATE"
+    setsid "$ROOT/run.sh" >>"$STATE/manager.log" 2>&1 </dev/null &
+  fi
+  # The window redials on its own; this only spares it a first "offline".
+  for _ in $(seq 40); do manager_up && break; sleep 0.25; done
+fi
+
+((MANAGER_ONLY)) && exit 0
+
+# ---- the window ---------------------------------------------------------------
+if [[ -z "$QS" ]]; then
+  ((AT_LOGIN)) && exit 0
+  say "Quickshell is not installed" "The window needs it: install the 'quickshell' package (Arch, Fedora, NixOS, Gentoo…) from https://quickshell.org. The manager is running and the browser extension works without it."
+  exit 1
+fi
+
+# One window: a second launch brings the first forward.
+if "$QS" ipc -p "$APP" call aria show >/dev/null 2>&1; then
+  exit 0
+fi
+exec "$QS" -p "$APP" --no-duplicate

@@ -204,7 +204,8 @@ Row {
     }
 
     DankActionButton {
-        visible: actions.connected || actions.inWindow
+        //: The standalone app has no bar to dock into.
+        visible: (actions.connected || actions.inWindow) && !(actions.inWindow && actions.service && actions.service.standalone)
         iconName: actions.inWindow ? "picture_in_picture" : "open_in_new"
         tooltipText: actions.inWindow ? "Dock back into the bar" : "Open in window"
         buttonSize: 36

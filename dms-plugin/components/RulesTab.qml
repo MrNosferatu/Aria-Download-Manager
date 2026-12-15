@@ -340,7 +340,7 @@ Item {
 
         fadeEdges: false
         // Fades the content itself: DMS's fade paints a band on a translucent window.
-        layer.enabled: contentHeight > height + 1
+        layer.enabled: contentHeight > height + 1 && GraphicsInfo.api !== GraphicsInfo.Software
         layer.effect: EdgeFade {
             target: listFlick
         }
@@ -603,7 +603,7 @@ Item {
 
         fadeEdges: false
         // Fades the content itself: DMS's fade paints a band on a translucent window.
-        layer.enabled: contentHeight > height + 1
+        layer.enabled: contentHeight > height + 1 && GraphicsInfo.api !== GraphicsInfo.Software
         layer.effect: EdgeFade {
             target: editorFlick
         }

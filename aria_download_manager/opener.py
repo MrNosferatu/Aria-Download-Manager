@@ -74,10 +74,21 @@ def connect(socket_path: str, start: bool = True) -> socket.socket:
     try:
         return _connect(socket_path)
     except OSError:
-        if not start or not shutil.which("systemctl"):
+        if not start:
             raise OpenError(f"{APP_NAME} is not running (no socket at {socket_path})")
-    subprocess.run(["systemctl", "--user", "start", SERVICE],
-                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+    started = False
+    if shutil.which("systemctl"):
+        started = subprocess.run(["systemctl", "--user", "start", SERVICE],
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                 check=False).returncode == 0
+    if not started:
+        # No systemd user service (another init system): the app's launcher
+        # starts the manager from the checkout.
+        launcher = Path(__file__).resolve().parent.parent / "app" / "aria-download-manager-app"
+        if not launcher.is_file():
+            raise OpenError(f"{APP_NAME} is not running (no socket at {socket_path})")
+        subprocess.Popen([str(launcher), "--manager-only"], stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL, start_new_session=True)
     deadline = time.monotonic() + START_WAIT_S
     while time.monotonic() < deadline:
         try:
