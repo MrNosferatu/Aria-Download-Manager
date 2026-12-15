@@ -148,7 +148,9 @@ func (r *Router) Folders() map[string]any {
 	return out
 }
 
-func cleanExt(v any) string { return strings.ToLower(strings.TrimLeft(strings.TrimSpace(pyx.Str(v)), ".")) }
+func cleanExt(v any) string {
+	return strings.ToLower(strings.TrimLeft(strings.TrimSpace(pyx.Str(v)), "."))
+}
 
 // Extensions per category.
 func (r *Router) Extensions() map[string][]string {

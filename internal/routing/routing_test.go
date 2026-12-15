@@ -5,11 +5,11 @@ import "testing"
 func TestNameFromURI(t *testing.T) {
 	cases := map[string]string{
 		"https://x.org/a/b/file%20one.zip?x=1": "file one.zip",
-		"https://x.org":                         "",
-		"https://x.org/dir/":                    "dir",
-		"magnet:?xt=urn":                        "",
-		"plain/name.iso?q":                      "name.iso",
-		"https://x.org/100%":                    "100%",
+		"https://x.org":                        "",
+		"https://x.org/dir/":                   "dir",
+		"magnet:?xt=urn":                       "",
+		"plain/name.iso?q":                     "name.iso",
+		"https://x.org/100%":                   "100%",
 	}
 	for in, want := range cases {
 		if got := NameFromURI(in); got != want {

@@ -38,7 +38,7 @@ import (
 // Engine name and gid prefix.
 const (
 	EngineName = "qbittorrent"
-	Prefix = "qb-"
+	Prefix     = "qb-"
 	// ETAInfinite is qBittorrent's eta for "never".
 	ETAInfinite = 8640000
 	// UploadFloor: upload cap of a download-only torrent (qBittorrent reads 0 as unlimited).

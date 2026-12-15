@@ -54,6 +54,9 @@ func run(argv []string) int {
 	if len(argv) > 0 && argv[0] == "native-host" {
 		return nativeHost(argv[1:])
 	}
+	if len(argv) > 0 && argv[0] == "open" {
+		return openArgs(argv[1:])
+	}
 	if err := fs.Parse(argv); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return 0
