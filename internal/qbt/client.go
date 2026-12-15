@@ -661,6 +661,11 @@ func (c *Client) PieceStates(ctx context.Context, h string) ([]any, error) {
 	return listOf(c.getJSON(ctx, "torrents/pieceStates", h1(h)))
 }
 
+// Preferences are qBittorrent's preferences.
+func (c *Client) Preferences(ctx context.Context) (map[string]any, error) {
+	return mapOf(c.getJSON(ctx, "app/preferences", nil))
+}
+
 // SetPreferences changes qBittorrent's preferences.
 func (c *Client) SetPreferences(ctx context.Context, prefs map[string]any) error {
 	raw, _ := json.Marshal(prefs)

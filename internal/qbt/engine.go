@@ -93,6 +93,16 @@ func (s *Supervisor) running() bool {
 	}
 }
 
+// PID of the qbittorrent-nox started here, or 0.
+func (s *Supervisor) PID() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.proc == nil || s.proc.Process == nil {
+		return 0
+	}
+	return s.proc.Process.Pid
+}
+
 // Status for the snapshot.
 func (s *Supervisor) Status() map[string]any {
 	s.mu.Lock()

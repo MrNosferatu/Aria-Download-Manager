@@ -46,3 +46,20 @@ func TestReportedTarget(t *testing.T) {
 		}
 	}
 }
+
+func TestProbeHelpers(t *testing.T) {
+	if DispositionName(`attachment; filename="Report 2026.pdf"`) != "Report 2026.pdf" ||
+		DispositionName("attachment; filename*=UTF-8''na%C3%AFve.zip") != "naïve.zip" ||
+		DispositionName(`attachment; filename="../../etc/passwd"`) != "passwd" {
+		t.Error("Content-Disposition names")
+	}
+	hdr := func(m map[string]string) func(string) string { return func(k string) string { return m[k] } }
+	ranged := ProbeHeaders(206, hdr(map[string]string{"Content-Range": "bytes 0-0/5000", "Content-Length": "1"}))
+	if ranged["size"] != int64(5000) || ranged["resumable"] != true {
+		t.Error("ranged probe: full size, resumable", ranged)
+	}
+	plain := ProbeHeaders(200, hdr(map[string]string{"Content-Length": "77"}))
+	if plain["size"] != int64(77) || plain["resumable"] == true {
+		t.Error("plain probe: size, not resumable", plain)
+	}
+}
