@@ -82,6 +82,7 @@ func TestE2E(t *testing.T) {
 	}}
 	testkit.WriteConfig(t, cfgPath, cfg)
 	m := testkit.Start(t, cfgPath)
+	pinRows(t, c, "aria2", m)
 	api := m.Client
 
 	c.Section("startup")

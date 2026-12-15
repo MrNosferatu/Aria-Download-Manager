@@ -91,6 +91,7 @@ func TestRemote(t *testing.T) {
 	testkit.WriteConfig(t, cfgPath, cfg)
 	m := testkit.Start(t, cfgPath)
 	defer m.Stop()
+	pinRows(t, c, "remote", m)
 
 	call := func(method, path string, body any) (int, map[string]any) {
 		st, b := m.Client.Call(method, path, body)

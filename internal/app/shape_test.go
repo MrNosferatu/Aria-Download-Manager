@@ -83,6 +83,7 @@ func TestAPIShapes(t *testing.T) {
 	cfg["poll_interval"] = 0.25
 	testkit.WriteConfig(t, cfgPath, cfg)
 	m := testkit.Start(t, cfgPath)
+	pinRows(t, c, "aria2-shapes", m)
 	defer m.Stop()
 	c.Must("the state lists every download", testkit.WaitFor(10*time.Second, func() bool {
 		return m.Row(errGID) != nil && m.Row(doneGID) != nil && m.Row(pausedGID) != nil && m.Row(seedGID) != nil

@@ -83,6 +83,7 @@ func TestQBittorrent(t *testing.T) {
 	cfg["rules_enabled"] = false
 	testkit.WriteConfig(t, cfgPath, cfg)
 	m := testkit.Start(t, cfgPath)
+	pinRows(t, c, "qbittorrent", m)
 	ctx := context.Background()
 	call := func(method, path string, body any) (int, map[string]any) {
 		st, b := m.Client.Call(method, path, body)
