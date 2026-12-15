@@ -662,3 +662,23 @@ func (c *Config) Public() map[string]any {
 	data["config_path"] = c.Path
 	return data
 }
+
+// SetSaved sets section.key in both the live config and the saved subset
+// (creating the section when it is missing or not a mapping), without saving.
+func (c *Config) SetSaved(section string, values map[string]any) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, holder := range []map[string]any{c.data, c.user} {
+		sec := Section(holder, section)
+		for k, v := range values {
+			sec[k] = pyx.DeepCopy(v)
+		}
+	}
+}
+
+// SetRules replaces the rule list (live only; Save persists it).
+func (c *Config) SetRules(rules []any) {
+	c.mu.Lock()
+	c.data["rules"] = rules
+	c.mu.Unlock()
+}
