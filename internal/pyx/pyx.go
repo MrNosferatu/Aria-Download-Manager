@@ -362,3 +362,38 @@ func CopyShallow(m map[string]any) map[string]any {
 	}
 	return out
 }
+
+// Loads is json.loads: integers come back int64, other numbers float64.
+func Loads(raw []byte) (any, error) {
+	dec := json.NewDecoder(strings.NewReader(string(raw)))
+	dec.UseNumber()
+	var v any
+	if err := dec.Decode(&v); err != nil {
+		return nil, err
+	}
+	if dec.More() {
+		return nil, fmt.Errorf("Extra data")
+	}
+	return Plain(v), nil
+}
+
+// Plain turns json.Number into int64 (integral literal) or float64.
+func Plain(v any) any {
+	switch x := v.(type) {
+	case map[string]any:
+		for k, item := range x {
+			x[k] = Plain(item)
+		}
+	case []any:
+		for i, item := range x {
+			x[i] = Plain(item)
+		}
+	case json.Number:
+		if n, err := x.Int64(); err == nil {
+			return n
+		}
+		f, _ := x.Float64()
+		return f
+	}
+	return v
+}
