@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 # Aria Download Manager's window, the DankBar widget's manager, on any desktop.
+# Where DankMaterialShell runs with the widget on its bar, it opens the bar's
+# window instead, so there is only ever one.
 #
 #   aria-download-manager-app             start the manager if it is not running,
 #                                         then open the window (or bring it forward)
@@ -26,7 +28,7 @@ for arg in "$@"; do
     --at-login) AT_LOGIN=1 ;;
     --quit) QUIT=1 ;;
     --manager-only) MANAGER_ONLY=1 ;;
-    -h | --help) sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h | --help) sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "unknown option: $arg (see --help)" >&2; exit 2 ;;
   esac
 done
@@ -72,6 +74,13 @@ if ! manager_up; then
 fi
 
 ((MANAGER_ONLY)) && exit 0
+
+# ---- DankMaterialShell: the bar already has the window, so open that one -------
+# Only when DMS is running with the widget on its bar; otherwise the app below.
+if have dms; then
+  reply=$(timeout 3 dms ipc call ariaDownloadManager showWindow 2>/dev/null)
+  [[ "$reply" == *"shown window"* ]] && exit 0
+fi
 
 # ---- the window ---------------------------------------------------------------
 if [[ -z "$QS" ]]; then

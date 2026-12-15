@@ -1077,6 +1077,15 @@ Singleton {
             return "toggled window"
         }
 
+        //: Opens the window, or brings it forward if it is open: what the app
+        //: launcher calls, so the menu entry opens this one window on DMS.
+        function showWindow(): string {
+            if (!root.windowOwner)
+                return "no bar is hosting the widget"
+            root.windowToggleRequested(true)
+            return "shown window"
+        }
+
         function streamInfo(): string {
             const age = root.snapshot ? Math.round(Date.now() / 1000 - root.snapshot.ts) : -1
             return "viewer=" + root.viewerActive + " wantStream=" + root.wantStream

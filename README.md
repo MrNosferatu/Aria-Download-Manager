@@ -78,7 +78,9 @@ app/aria-download-manager-app --quit        # close it (the manager keeps runnin
 app/aria-download-manager-app --manager-only  # start the manager if it is not running
 ```
 
-It starts the manager first if it is not running. **Settings → App → Open the
+It starts the manager first if it is not running. With DankMaterialShell
+running and the widget on its bar, the menu entry and the launcher open the
+bar's own window instead: there is one window either way. **Settings → App → Open the
 manager window at login** (on by default; off where DankMaterialShell is
 installed, since the bar has it) decides whether it opens at login. Off, only
 the window stays closed: the manager still starts at login. It follows the
