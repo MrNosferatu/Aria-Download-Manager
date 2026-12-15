@@ -25,18 +25,6 @@ AllowedIPs = 0.0.0.0/0
 Endpoint = 203.0.113.7:51820
 `
 
-const fakeWireproxy = `#!/usr/bin/env python3
-import http.server, os, sys
-args = sys.argv[1:]
-open(os.environ["FAKE_WG_LOG"], "a").write(" ".join(args) + "\n")
-host, port = args[args.index("-i") + 1].rsplit(":", 1)
-class H(http.server.BaseHTTPRequestHandler):
-    def log_message(self, *a): pass
-    def do_GET(self):
-        down = os.path.exists(os.environ["FAKE_WG_DOWN"])
-        self.send_response(503 if down else 200); self.end_headers(); self.wfile.write(b"{}")
-http.server.HTTPServer((host, int(port)), H).serve_forever()
-`
 
 func newCfg(t *testing.T, yaml string) *config.Config {
 	t.Helper()
@@ -144,16 +132,12 @@ func waitFor(f func() bool, d time.Duration) bool {
 }
 
 func TestProcess(t *testing.T) {
-	if _, err := os.Stat("/usr/bin/python3"); err != nil {
-		t.Skip("python3 needed for the fake wireproxy")
-	}
 	tmp := t.TempDir()
 	folder := filepath.Join(tmp, "wireguard")
 	os.MkdirAll(folder, 0o755)
 	os.WriteFile(filepath.Join(folder, "proton-NL-FREE#1.conf"), []byte(proton), 0o600)
 	os.WriteFile(filepath.Join(folder, "proton-JP-FREE#2.conf"), []byte(proton), 0o600)
-	fake := filepath.Join(tmp, "wireproxy")
-	os.WriteFile(fake, []byte(fakeWireproxy), 0o755)
+	fake := fakeWireproxyAt(t, tmp)
 	t.Setenv("FAKE_WG_LOG", filepath.Join(tmp, "wg.log"))
 	t.Setenv("FAKE_WG_DOWN", filepath.Join(tmp, "down"))
 	port := freePair(t)
