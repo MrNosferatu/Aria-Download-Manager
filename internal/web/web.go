@@ -701,3 +701,13 @@ func (b *Body) OptStrListDict(name string) map[string][]string {
 	}
 	return out
 }
+
+// ParseOptionalBody is ParseBody for `Body(default=None, embed=True)` fields:
+// no body (or null) is no error.
+func ParseOptionalBody(r *Request) *Body {
+	t := bytes.TrimSpace(r.Raw)
+	if len(t) == 0 || string(t) == "null" {
+		return &Body{where: "body", data: map[string]any{}}
+	}
+	return ParseBody(r)
+}

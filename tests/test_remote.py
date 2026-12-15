@@ -101,6 +101,9 @@ async def main_async() -> None:
             def row(gid):
                 return next((d for d in snap().get("downloads", []) if d["gid"] == gid), None)
 
+            def my_id():
+                return (snap().get("remote") or {}).get("id")
+
             def device():
                 devices = (snap().get("remote") or {}).get("devices") or []
                 return devices[0] if devices else {}
@@ -164,17 +167,24 @@ async def main_async() -> None:
             check("the row counts the files", row(tgid)["numFiles"] == 2 and row(tgid)["remote"]["kind"] == "torrent")
 
             # ---- a phone app from before torrents: told here, not failed there -----------------
-            dev_obj = next(iter(app.state.remote.devices.values())) if hasattr(app.state, "remote") else None
-            if dev_obj is not None:
-                saved_features = dev_obj.agent.get("features")
-                dev_obj.agent["features"] = ["jobs", "copy"]
-                status, body = await call("POST", "/api/intake/add", {"url": "magnet:?xt=urn:btih:" + "ef" * 20,
-                                                                      "target": device()["id"]})
-                check("an old phone app is told it is too old for torrents", status == 409
-                      and "too old" in str(body), f"{status} {body}")
-                dev_obj.agent["features"] = saved_features
-            else:
-                check("the remote engine is reachable from the test", False, "no app.state.remote")
+            # The phone says hello again as an app from before torrents.
+            saved_features = agent.features
+            agent.features = ["jobs", "copy"]
+            for mid in list(agent.managers):
+                await agent.send(mid, "hello", {"name": agent.name, "lan": f"127.0.0.1:{agent.port}",
+                                                "version": "fake", "features": agent.features,
+                                                "free_bytes": 10**12}, eph=True)
+            await asyncio.sleep(1.5)
+            status, body = await call("POST", "/api/intake/add", {"url": "magnet:?xt=urn:btih:" + "ef" * 20,
+                                                                  "target": device()["id"]})
+            check("an old phone app is told it is too old for torrents", status == 409
+                  and "too old" in str(body), f"{status} {body}")
+            agent.features = saved_features
+            for mid in list(agent.managers):
+                await agent.send(mid, "hello", {"name": agent.name, "lan": f"127.0.0.1:{agent.port}",
+                                                "version": "fake", "features": agent.features,
+                                                "free_bytes": 10**12}, eph=True)
+            await asyncio.sleep(1.5)
 
             # ---- "Send downloads to" the phone: the manager routes what nothing chose ---------
             status, body = await call("POST", "/api/remote/settings", {"send_to": device()["id"]})
@@ -261,8 +271,14 @@ async def main_async() -> None:
             await agent.go_online(lan=False)
             check("the phone picks it up when it comes back, and finishes it",
                   await wait_for(lambda: (row(later) or {}).get("status") == "complete", 15), str(row(later)))
+            # Back on the network at a new address, the phone says hello: the
+            # manager tries the LAN again at once.
+            agent.port = free_port()
             await agent.start_lan()
-            remote.devices[device()["id"]].link.poke_lan()
+            for mid in list(agent.managers):
+                await agent.send(mid, "hello", {"name": agent.name, "lan": f"127.0.0.1:{agent.port}",
+                                                "version": "fake", "features": agent.features,
+                                                "free_bytes": 10**12}, eph=True)
             check("back on the LAN, the link switches back",
                   await wait_for(lambda: device().get("link") == "lan", 10), str(device()))
             check("and what finished meanwhile is copied back",
@@ -286,7 +302,7 @@ async def main_async() -> None:
             # ---- settings -----------------------------------------------------------------------
             status, body = await call("POST", "/api/remote/settings", {"auto_copy": False, "folder": "ADM"})
             check("settings are saved", status == 200 and body["auto_copy"] is False and body["folder"] == "ADM"
-                  and remote.auto_copy is False, str(body))
+                  and await wait_for(lambda: (snap().get("remote") or {}).get("autoCopy") is False, 5), str(body))
             status, _ = await call("POST", "/api/remote/settings", {"auto_copy": "yes"})
             check("a bad setting is refused", status == 400)
             status, body = await call("POST", "/api/downloads", {"url": f"{base}/small.bin", "target": "phone"})
@@ -324,7 +340,7 @@ async def main_async() -> None:
             async def paired_now():
                 return (await join_state())["state"] == "paired"
             check("and is paired, accepting on its own", await wait_for(paired_now, 15), str(await join_state()))
-            check("the second phone knows this computer", remote.me.id in second.managers)
+            check("the second phone knows this computer", my_id() in second.managers)
             check("the QR code is single use, and the listener is gone once paired",
                   await second.join(shown["link"]) is None)
 
@@ -336,7 +352,8 @@ async def main_async() -> None:
             check("over the relay too (pair.offer)", await wait_for(paired_now, 15), str(await join_state()))
             names = lambda: sorted(d["name"] for d in (snap().get("remote") or {}).get("devices") or [])
             check("three phones listed", await wait_for(lambda: len(names()) == 3, 5), str(names()))
-            check("one relay connection for all of them", len(remote.hubs) == 1, str(list(remote.hubs)))
+            relays = (snap().get("remote") or {}).get("relays", len(remote.hubs) if remote else None)
+            check("one relay connection for all of them", relays == 1, str(relays))
             await second.stop_lan()
             await third.stop_lan()
             state_of = lambda n: next((d for d in (snap().get("remote") or {}).get("devices") or []
@@ -362,11 +379,12 @@ async def main_async() -> None:
             # ---- persistence and unpairing --------------------------------------------------------
             state_file = Path(os.environ["XDG_DATA_HOME"]) / "aria-download-manager" / "remote" / "state.json"
             check("pairing is saved", await wait_for(lambda: state_file.exists(), 5))
+            me = my_id()
             status, _ = await call("DELETE", f"/api/remote/device/{device()['id']}")
             check("unpair", status == 200 and not (snap().get("remote") or {}).get("devices")
                   or await wait_for(lambda: not (snap().get("remote") or {}).get("devices"), 5))
             check("the phone forgot this computer too",
-                  await wait_for(lambda: remote.me.id not in agent.managers, 5))
+                  await wait_for(lambda: me not in agent.managers, 5))
             check("its rows are gone", await wait_for(
                 lambda: not any(d.get("engine") == "remote" for d in snap().get("downloads", [])), 5))
     finally:

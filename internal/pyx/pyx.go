@@ -287,6 +287,12 @@ func L(v any) []any {
 			out[i] = s
 		}
 		return out
+	case []map[string]any:
+		out := make([]any, len(x))
+		for i, m := range x {
+			out[i] = m
+		}
+		return out
 	}
 	return nil
 }

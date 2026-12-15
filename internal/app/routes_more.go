@@ -938,7 +938,7 @@ func (a *App) routesMore(r *web.Router) {
 	})
 	r.POST("/api/rules/{name}/toggle", func(ctx context.Context, req *web.Request) (any, error) {
 		name := req.Params["name"]
-		b := web.ParseBody(req)
+		b := web.ParseOptionalBody(req)
 		enabled := b.OptBool("enabled")
 		if err := b.Err(); err != nil {
 			return nil, err

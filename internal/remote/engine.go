@@ -1431,7 +1431,8 @@ func (e *Engine) PublicState() map[string]any {
 	for _, k := range e.devOrder {
 		devs = append(devs, e.deviceState(e.devices[k]))
 	}
-	return map[string]any{"enabled": e.Enabled() && e.started, "id": id, "autoCopy": e.AutoCopy(), "devices": devs}
+	return map[string]any{"enabled": e.Enabled() && e.started, "id": id, "autoCopy": e.AutoCopy(), "devices": devs,
+		"relays": int64(len(e.hubs))}
 }
 
 // pySplitExt is Path.stem / Path.suffix.

@@ -131,6 +131,90 @@ def _carry_defaults(path) -> None:
         path.write_text(yaml.safe_dump(data), encoding="utf-8")
 
 
+def _sync_call(sock: str, method: str, path: str):
+    """One blocking request to the manager's socket (for sync predicates)."""
+    with socket.socket(socket.AF_UNIX) as conn:
+        conn.settimeout(10)
+        conn.connect(sock)
+        conn.sendall((json.dumps({"id": 1, "method": method, "path": path}) + "\n").encode())
+        data = b""
+        while not data.endswith(b"\n"):
+            chunk = conn.recv(1 << 20)
+            if not chunk:
+                break
+            data += chunk
+        for line in data.splitlines():
+            reply = json.loads(line)
+            if reply.get("id") == 1:
+                return reply.get("body")
+    return None
+
+
+class _GoProc:
+    """qbittorrent-nox as the Go manager runs it: its pid, from the snapshots."""
+
+    def __init__(self):
+        self.pid = None
+
+    @property
+    def returncode(self):
+        if not self.pid:
+            return 0
+        try:
+            os.kill(self.pid, 0)
+        except ProcessLookupError:
+            return 0
+        except PermissionError:
+            return None
+        with contextlib.suppress(OSError):
+            with open(f"/proc/{self.pid}/stat") as f:
+                if f.read().split(")")[-1].split()[0] == "Z":
+                    return 0
+        return None
+
+
+class _GoStore:
+    def __init__(self, sock, proc):
+        self._sock, self._proc = sock, proc
+
+    @property
+    def snapshot(self):
+        try:
+            snap = _sync_call(self._sock, "GET", "/api/state") or {}
+        except OSError:
+            return {}
+        pid = (snap.get("qbittorrent") or {}).get("pid")
+        if pid:
+            self._proc.pid = pid
+        return snap
+
+    @property
+    def events(self):
+        try:
+            return (_sync_call(self._sock, "GET", "/api/log?limit=1000") or {}).get("events", [])
+        except OSError:
+            return []
+
+
+class _GoVpn:
+    def __init__(self, sock):
+        self._sock = sock
+
+    def status(self):
+        return _sync_call(self._sock, "GET", "/api/vpn") or {}
+
+
+def _go_state(app, sock) -> None:
+    """Point the suites' looks inside the app at the Go manager instead."""
+    proc = _GoProc()
+    app.state.store = _GoStore(sock, proc)
+    app.state.vpn = _GoVpn(sock)
+    qb = getattr(app.state, "qb", None)
+    if qb is not None:
+        with contextlib.suppress(AttributeError):
+            qb.supervisor.proc = proc
+
+
 class ManagerRunner:
     """Runs an app the way `python -m aria_download_manager` does, inside a test.
 
@@ -140,6 +224,8 @@ class ManagerRunner:
         self.app = app
         self.started = False
         self._stop = asyncio.Event()
+        if GO_BIN:
+            _go_state(app, str(app.state.cfg.get("server.socket")))
         if not GO_BIN:
             from aria_download_manager.api import run
 

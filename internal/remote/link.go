@@ -7,6 +7,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
@@ -351,7 +352,7 @@ func (h *RelayHub) loop(ctx context.Context) {
 func (h *RelayHub) connect(ctx context.Context) (*wsConn, error) {
 	cctx, cancel := context.WithTimeout(ctx, ConnectTimeout*2)
 	defer cancel()
-	c, _, err := dialer(ConnectTimeout*2).DialContext(cctx, h.URL, nil)
+	c, _, err := dialer(ConnectTimeout*2).DialContext(cctx, wsURL(h.URL), nil)
 	if err != nil {
 		return nil, err
 	}
@@ -722,4 +723,15 @@ func (l *Link) read(ws *wsConn) {
 			l.OnEnv(env, LAN)
 		}()
 	}
+}
+
+// wsURL: a relay given as http(s):// is dialled as ws(s)://, as aiohttp does.
+func wsURL(u string) string {
+	switch {
+	case strings.HasPrefix(u, "http://"):
+		return "ws://" + u[len("http://"):]
+	case strings.HasPrefix(u, "https://"):
+		return "wss://" + u[len("https://"):]
+	}
+	return u
 }
