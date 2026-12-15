@@ -31,7 +31,11 @@ type T struct {
 }
 
 // New checklist.
-func New(t *testing.T) *T { return &T{T: t} }
+func New(t *testing.T) *T {
+	c := &T{T: t}
+	t.Cleanup(func() { t.Logf("%d checks passed, %d failed", c.Passed, c.Failed) })
+	return c
+}
 
 // Section prints a heading.
 func (c *T) Section(name string) { c.Helper(); c.Logf("--- %s", name) }

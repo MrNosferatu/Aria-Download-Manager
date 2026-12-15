@@ -46,7 +46,8 @@ func isPrivate(ip net.IP) bool {
 }
 
 // LanAddresses: this computer's private IPv4 addresses, the default route's first.
-func LanAddresses() []string {
+// A variable so a test can name its own network.
+var LanAddresses = func() []string {
 	var found []string
 	has := func(a string) bool {
 		for _, f := range found {
