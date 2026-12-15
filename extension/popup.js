@@ -317,13 +317,13 @@ function paintBulk(counts) {
 
 /* ------------------------------------------------------------ add hint */
 let hintTimer = null;
-function flashHint(text, isError = false) {
+function flashHint(text, isError = false, ms = 0) {
   const el = $('add-hint');
   el.textContent = text;
   el.classList.toggle('err', isError);
   el.hidden = !text;
   clearTimeout(hintTimer);
-  if (text) hintTimer = setTimeout(() => { el.hidden = true; }, isError ? 6000 : 2400);
+  if (text) hintTimer = setTimeout(() => { el.hidden = true; }, ms || (isError ? 6000 : 2400));
 }
 
 //: What the box holds, said back as it is typed or pasted: "2 links · 1 magnet".
@@ -495,7 +495,20 @@ async function init() {
       paintBulk(lastState ? lastState.counts || {} : null);
     });
   }
-  $('b-clear').addEventListener('click', () => act('POST', '/api/global/purge'));
+  // Clearing takes the finished and failed rows off the list in one go, so
+  // it asks: a second click within a few seconds does it.
+  let clearArmed = 0;
+  $('b-clear').addEventListener('click', () => {
+    if (Date.now() - clearArmed > 4000) {
+      clearArmed = Date.now();
+      const n = ((lastState && lastState.counts) || {}).stopped || 0;
+      flashHint(`Click Clear again to take ${n} finished and failed off the list. Files stay on disk.`, false, 4000);
+      return;
+    }
+    clearArmed = 0;
+    flashHint('');
+    act('POST', '/api/global/purge');
+  });
   $('open-ui').addEventListener('click', () => openManager());
   $('options').addEventListener('click', () => api.runtime.openOptionsPage());
 

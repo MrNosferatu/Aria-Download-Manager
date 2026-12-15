@@ -54,7 +54,7 @@ Item {
         ["max-overall-download-limit", "Download speed limit", "text", "Across every download. Blank means no limit"],
         ["max-overall-upload-limit", "Upload speed limit", "text", "Torrents only. Blank means no limit"],
         ["download-only", "Torrents: download only", "bool", "Never seed: at most 1 B/s up while downloading, and stop the moment it finishes"],
-        ["continue", "Resume unfinished files", "bool", "Pick up a partial file where it stopped instead of starting over"]
+        ["continue", "Resume files from other programs", "bool", "Your downloads always resume. On, a file already in the folder with the same name is taken for a partial copy and written over; off, the new one gets a numbered name"]
     ]
 
     // The groups board 19 names, which the chips above them jump to.
@@ -69,7 +69,7 @@ Item {
         },
         {
             "title": "Files",
-            "options": [["file-allocation", "File allocation", "select:none,prealloc,trunc,falloc"], ["disk-cache", "Disk cache", "text"], ["continue", "Resume unfinished files", "bool"], ["allow-overwrite", "Overwrite existing files", "bool"], ["auto-file-renaming", "Rename duplicates automatically", "bool"], ["remote-time", "Keep the server's timestamps", "bool"]]
+            "options": [["file-allocation", "File allocation", "select:none,prealloc,trunc,falloc"], ["disk-cache", "Disk cache", "text"], ["continue", "Resume files from other programs", "bool"], ["allow-overwrite", "Overwrite existing files", "bool"], ["auto-file-renaming", "Rename duplicates automatically", "bool"], ["remote-time", "Keep the server's timestamps", "bool"]]
         },
         {
             "title": "HTTP",

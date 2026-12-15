@@ -60,7 +60,10 @@ aria2:
   # starting (check the log file if that happens).
   options:
     dir: ~/Downloads
-    continue: "true"
+    # Resume onto a file already in the folder that aria2 did not start. Off,
+    # a file with the same name is kept and the new one gets a numbered name;
+    # aria2's own unfinished downloads resume either way.
+    continue: "false"
 
     # Queue and parallelism
     max-concurrent-downloads: "5"     # how many downloads run at once

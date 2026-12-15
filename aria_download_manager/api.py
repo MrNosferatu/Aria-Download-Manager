@@ -336,6 +336,23 @@ def split_uris(*sources: Any) -> list[str]:
     return [u for u in uris if not (u in seen or seen.add(u))]
 
 
+FETCHABLE = re.compile(r"^(?:(?:https?|ftps?|sftp)://[^\s/?#]+|magnet:\?\S)", re.I)
+
+
+def unfetchable(uris: list[str]) -> list[str]:
+    """The lines that are not a link aria2 can fetch (http, ftp, sftp, magnet)."""
+    return [u for u in uris if not FETCHABLE.match(u)]
+
+
+def refuse_unfetchable(uris: list[str]) -> None:
+    """Refuse the whole list over one bad line, before any of it is added:
+    half a list added and an error shown sends the user back to add it again."""
+    bad = unfetchable(uris)
+    if bad:
+        shown = ", ".join(f"“{u[:60]}”" for u in bad[:3]) + (f" and {len(bad) - 3} more" if len(bad) > 3 else "")
+        raise HTTPException(400, f"Not a link: {shown}. Nothing was added.")
+
+
 def piece_map(bitfield: str, num_pieces: int, buckets: int = 256) -> list[int]:
     """Downsample aria2's hex bitfield into 0-100 completion per bucket."""
     if not bitfield or num_pieces <= 0:
@@ -472,8 +489,24 @@ def create_app(cfg: Config) -> FastAPI:
     after_all = AfterAll(cfg, store, finisher,
                          lambda level, message, **kw: store.add_event(level, message, **kw))
 
+    def keep_existing(options: dict) -> dict:
+        """With `continue` on, aria2 takes a file already at the path for a
+        partial copy and writes the rest on top of it. A file it did not start
+        (no .aria2 beside it) is someone else's: keep it, and let aria2 give
+        the new download a numbered name instead."""
+        resume = options.get("continue", cfg.get("aria2.options.continue", "false"))
+        name = str(options.get("out") or "").strip()
+        if str(resume).strip().lower() != "true" or not name:
+            return options
+        folder = str(options.get("dir") or cfg.get("aria2.options.dir") or "")
+        path = Path(folder).expanduser() / name
+        if path.exists() and not Path(f"{path}.aria2").exists():
+            options = {**options, "continue": "false"}
+        return options
+
     def prepare_add(options: dict, uris=None, torrent=None) -> dict:
-        return router.apply(download_only.prepare(options), uris=uris, torrent=torrent)
+        prepared = router.apply(download_only.prepare(options), uris=uris, torrent=torrent)
+        return prepared if torrent is not None else keep_existing(prepared)
 
     rpc.prepare_add = prepare_add
 
@@ -791,7 +824,10 @@ def create_app(cfg: Config) -> FastAPI:
                     else:
                         info["error"] = f"the server answered {res.status}"
         except (aiohttp.ClientError, asyncio.TimeoutError, ValueError) as exc:
-            info["error"] = str(exc) or exc.__class__.__name__
+            # Shown in the dialogs: one line, short. A server that misbehaves
+            # can put its raw bytes in the parser's message.
+            text = (str(exc) or exc.__class__.__name__).strip().splitlines()[0]
+            info["error"] = text if len(text) <= 120 else text[:117] + "…"
         return info
 
     async def _route_by_server_name(uri: str, options: dict) -> dict:
@@ -857,6 +893,7 @@ def create_app(cfg: Config) -> FastAPI:
         uris = split_uris(req.uris, req.url)
         if not uris:
             raise HTTPException(400, "no URI given")
+        refuse_unfetchable(uris)
         req.target = _route(req.target)
         if req.target:
             options = clean_options(req.options)
@@ -2118,6 +2155,7 @@ def create_app(cfg: Config) -> FastAPI:
         uris = split_uris(req.urls, req.url)
         if not uris:
             raise HTTPException(400, "no url given")
+        refuse_unfetchable(uris)
         req.target = _route(req.target)
         if req.target:
             extra = req.headers if isinstance(req.headers, dict) else _header_dict(req.headers)

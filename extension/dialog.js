@@ -139,7 +139,8 @@ async function setupFolder(pre, name, initial) {
   for (const preset of info.presets || []) {
     if (known.has(preset.path)) continue;
     known.add(preset.path);
-    items.push(option(preset.path, home(preset.path), `${preset.label} · ${preset.path}`));
+    // Named as the manager names them (Archives, Music…); the path is the tooltip.
+    items.push(option(preset.path, preset.label || home(preset.path), `${preset.label} · ${home(preset.path)}`));
   }
   for (const dir of [initial, ...recent]) {
     if (!dir || known.has(dir)) continue;

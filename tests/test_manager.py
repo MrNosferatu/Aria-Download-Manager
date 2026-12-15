@@ -295,6 +295,35 @@ async def test_e2e(tmp_dir: Path) -> None:
         status, bad = await post("/api/downloads", {"uris": []})
         check("empty add is rejected with 400", status == 400)
 
+        # One line that is not a link refuses the whole list before any of it
+        # is added, so adding the corrected list again adds nothing twice.
+        before_add = len(fake.downloads)
+        status, bad = await post("/api/downloads", {
+            "uris": ["https://example.invalid/fine.zip", "not a link at all"]})
+        check("a list with a line that is not a link is refused whole",
+              status == 400 and len(fake.downloads) == before_add
+              and "not a link at all" in json.dumps(bad), json.dumps(bad))
+        status, bad = await post("/api/intake/add", {"url": "file:///etc/passwd"})
+        check("the browser intake refuses what aria2 cannot fetch",
+              status == 400 and len(fake.downloads) == before_add)
+
+        # A file already in the folder that aria2 did not start is kept: with
+        # continue on, the new download must not resume onto it.
+        (tmp_dir / "taken.bin").write_bytes(b"someone else's file")
+        status, kept = await post("/api/downloads", {
+            "url": "https://example.invalid/x", "options": {
+                "dir": str(tmp_dir), "out": "taken.bin", "continue": "true"}})
+        check("continue is turned off for a file aria2 did not start",
+              status == 200 and fake.downloads[kept["gids"][0]].options.get("continue") == "false",
+              str(fake.downloads[kept["gids"][0]].options) if status == 200 else str(kept))
+        (tmp_dir / "ours.bin").write_bytes(b"partial")
+        (tmp_dir / "ours.bin.aria2").write_bytes(b"control")
+        status, ours = await post("/api/downloads", {
+            "url": "https://example.invalid/y", "options": {
+                "dir": str(tmp_dir), "out": "ours.bin", "continue": "true"}})
+        check("its own partial file (with .aria2) still resumes",
+              status == 200 and fake.downloads[ours["gids"][0]].options.get("continue") == "true")
+
         torrent = base64.b64encode(b"d8:announce3:foo4:infod4:name4:teste").decode()
         status, tor = await post("/api/downloads/file", {"data": torrent, "kind": "torrent"})
         check("POST /api/downloads/file accepts a base64 torrent", status == 200 and tor["gids"])
@@ -1785,6 +1814,8 @@ def test_supervisor_argv(tmp_dir: Path) -> None:
             "options": {"dir": str(tmp_dir / "dl"), "split": 8, "continue": True},
             "extra_args": ["--bt-tracker=udp://t.example:1337"],
         },
+        # Chosen after the one-time switch-off, so it is the user's own.
+        "migrated": ["continue-off"],
     }))
     cfg = Config(config_path)
     sup = Aria2Supervisor(cfg, Aria2RPC("127.0.0.1", 6801), lambda *a, **k: None)
@@ -1824,7 +1855,21 @@ def test_config(tmp_dir: Path) -> None:
     check("user values win", cfg.get("server.socket") == "/tmp/custom.sock")
     check("defaults fill the gaps", cfg.get("poll_interval") == 1.0)
     check("nested user options merge, not replace",
-          cfg.get("aria2.options.split") == "32" and cfg.get("aria2.options.continue") == "true")
+          cfg.get("aria2.options.split") == "32" and cfg.get("aria2.options.continue") == "false")
+
+    # continue: "true" came with config.example.yaml; it wrote a different file
+    # with the same name on top of the one already there. Turned off once.
+    old = tmp_dir / "old.yaml"
+    old.write_text(yaml.safe_dump({"aria2": {"options": {"continue": "true", "split": 4}}}))
+    migrated = Config(old)
+    saved = yaml.safe_load(old.read_text())
+    check("continue from the old example config is switched off",
+          migrated.get("aria2.options.continue") == "false"
+          and "continue" not in saved["aria2"]["options"] and saved["aria2"]["options"]["split"] == 4)
+    check("the switch-off is recorded", "continue-off" in (saved.get("migrated") or []))
+    saved["aria2"]["options"]["continue"] = "true"
+    old.write_text(yaml.safe_dump(saved))
+    check("turned on again afterwards, it stays on", Config(old).get("aria2.options.continue") == "true")
     check("paths expanded", not str(cfg.get("aria2.session_file")).startswith("~"))
     check("managed mode generates an RPC secret", len(cfg.get("aria2.rpc.secret")) > 10)
 

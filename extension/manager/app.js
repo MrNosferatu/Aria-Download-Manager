@@ -353,7 +353,8 @@ function applyState(state) {
   S.rulesEnabled = !!rules.enabled;
   if (masterChanged) paintRuleCount();
   // How many actions are on, or "off" while automatic actions are.
-  const actionsOn = S.rules.filter((r) => r.enabled !== false).length;
+  // The saved actions: an unsaved one in the editor does not run yet.
+  const actionsOn = JSON.parse(S.rulesSaved || '[]').filter((r) => r.enabled !== false).length;
   $('#rail-actions').textContent = rules.enabled ? (actionsOn ? String(actionsOn) : '') : 'off';
   $('#sb-actions').textContent = `Automatic actions ${rules.enabled ? 'on' : 'off'}`;
   $('#master-hint').textContent = rules.enabled
@@ -790,12 +791,29 @@ async function removeDownload(gid, deleteFiles, okMessage) {
   await act(`/api/download/${gid}${query}`, { method: 'DELETE' }, okMessage);
 }
 
-/* A finished download is the only case worth a question: its file is the point,
-   so removing the row and deleting the file are two different intentions. */
+/* A finished download asks: its file is the point, so removing the row and
+   deleting the file are two different intentions. One still running asks too
+   once part of it is here, since cancelling deletes that part. */
 function askRemove(dl) {
   const row = S.rows.get(dl.gid);
   if (!row) return;
   const host = $('.dl-confirm', row);
+  const live = ['active', 'waiting', 'paused'].includes(dl.status);
+  if (live) {
+    if (!(dl.completed > 0) || dl.engine === 'remote') {
+      removeDownload(dl.gid, true, 'Cancelled and cleaned up');
+      return;
+    }
+    host.innerHTML = `<span class="question">Cancel it? The ${escapeHtml(fmtBytes(dl.completed))} downloaded so far is deleted.</span>`;
+    host.append(
+      mkBtn2('Keep downloading', 'btn btn-sm btn-text', () => { host.hidden = true; }),
+      mkBtn2('Cancel and delete', 'btn btn-sm btn-danger btn-primary',
+        () => { host.hidden = true; removeDownload(dl.gid, true, 'Cancelled and cleaned up'); }),
+    );
+    host.hidden = false;
+    row.scrollIntoView({ block: 'nearest' });
+    return;
+  }
   const gone = dl.fileExists === false;
   host.innerHTML = `<span class="question">${gone
     ? 'The file is already gone. Remove this entry?'
@@ -813,6 +831,7 @@ function askRemove(dl) {
     host.append(cancel, del, keep);
   }
   host.hidden = false;
+  row.scrollIntoView({ block: 'nearest' });
 }
 
 function mkBtn2(label, cls, handler) {
@@ -942,8 +961,7 @@ function moreFor(dl) {
   // worth keeping, so cancelling takes it along.
   out.push(mkAction(live ? 'close' : 'trash', live ? 'Cancel and remove' : 'Remove…', () => {
     toggleMore(gid);
-    if (live) removeDownload(gid, true, 'Cancelled and cleaned up');
-    else askRemove(dl);
+    askRemove(S.state?.downloads?.find((d) => d.gid === gid) || dl);
   }, 'btn btn-sm btn-danger'));
   return out;
 }
@@ -1005,6 +1023,22 @@ function toggleMore(gid) {
     more.replaceChildren(...moreFor(dl));
   }
   more.hidden = !more.hidden;
+  S.moreAway?.();
+  if (more.hidden) return;
+  // Like a menu: Escape or a press outside the row folds it again.
+  const away = (e) => { if (!row.contains(e.target)) fold(); };
+  const key = (e) => { if (e.key === 'Escape') fold(); };
+  function fold() {
+    more.hidden = true;
+    S.moreAway?.();
+  }
+  S.moreAway = () => {
+    document.removeEventListener('pointerdown', away, true);
+    document.removeEventListener('keydown', key, true);
+    S.moreAway = null;
+  };
+  document.addEventListener('pointerdown', away, true);
+  document.addEventListener('keydown', key, true);
 }
 
 const capitalise = (text) => {
@@ -1077,8 +1111,7 @@ function renderPane() {
       buttons.push(mkAction('folder', 'Folder', () => post(`/api/download/${dl.gid}/open`, { folder: true }), 'btn btn-sm btn-outline'));
     }
     buttons.push(mkBtn(live ? 'close' : 'trash', live ? 'Cancel and remove' : 'Remove…', () => {
-      if (live) removeDownload(dl.gid, true, 'Cancelled and cleaned up');
-      else askRemove(dl);
+      askRemove(S.state?.downloads?.find((d) => d.gid === dl.gid) || dl);
     }, 'btn btn-icon btn-sm btn-danger'));
     $('#pane-actions').replaceChildren(...buttons);
   }
@@ -1460,6 +1493,9 @@ const ADD_ICONS = { archive: 'zip', music: 'music', video: 'movie', image: 'imag
 const ADD_KINDS = { video: 'Video', music: 'Audio', archive: 'Archive', image: 'Image', other: 'File' };
 const addLinks = () => $('#add-uris').value.split('\n').map((l) => l.trim()).filter(Boolean);
 const isTorrentUri = (u) => /^magnet:/i.test(u) || /\.torrent([?#]|$)/i.test(u);
+// What aria2 can fetch; anything else is refused before a line is added.
+const isAddLink = (u) => /^(?:(?:https?|ftps?|sftp):\/\/[^\s/?#]+|magnet:\?\S)/i.test(u);
+const addBadLines = () => addLinks().filter((u) => !isAddLink(u));
 
 function addNameOf(url) {
   const last = String(url).split(/[?#]/)[0].replace(/\/+$/, '').split('/').pop() || '';
@@ -1602,15 +1638,18 @@ function renderAddWhere() {
   const list = $('#add-where-list');
   list.innerHTML = plain.map((url) => {
     const probe = S.addProbe?.[url] || {};
-    const name = probe.name || addNameOf(url);
+    const bad = !isAddLink(url);
+    const name = bad ? url : probe.name || addNameOf(url);
     const category = addCategoryOf(probe.name && addCategoryOf(addNameOf(url)) === 'unknown' ? probe.name : addNameOf(url));
     const unknown = category === 'unknown';
-    const kind = (unknown ? 'Unknown · decided on start' : `${ADD_KINDS[category] || 'File'}${probe.size ? ` · ${fmtBytes(probe.size)}` : ''}`)
+    const problem = bad ? 'Not a link: http, ftp or magnet only'
+      : probe.error ? `Can’t be fetched now: ${probe.error}` : '';
+    const kind = problem || (unknown ? 'Unknown · decided on start' : `${ADD_KINDS[category] || 'File'}${probe.size ? ` · ${fmtBytes(probe.size)}` : ''}`)
       + (addThroughVpn(url) ? ' · VPN' : '');
     const dest = addDestOf(url);
     const own = Boolean(S.addOverrides[url]);
     return `<div class="add-where-row">${icon(ADD_ICONS[category] || 'download')}
-      <span class="text"><span class="name">${escapeHtml(unknown ? url.split('/').pop() : name)}</span><span class="hint">${escapeHtml(kind)}</span></span>
+      <span class="text"><span class="name">${escapeHtml(name)}</span><span class="hint${problem ? ' err' : ''}">${escapeHtml(kind)}</span></span>
       <button type="button" class="add-dest${own ? ' own' : ''}" data-url="${escapeHtml(url)}" aria-label="Folder for ${escapeHtml(name)}: ${escapeHtml(addLabel(dest))}">${
         icon(dest === S.addFolders?.base ? 'home'
           : ADD_ICONS[((S.addFolders?.presets || []).find((p) => p.path === dest) || {}).category] || 'folder')}<span>${
@@ -1638,7 +1677,7 @@ function probeAddLinks() {
   clearTimeout(addProbeTimer);
   addProbeTimer = setTimeout(() => {
     S.addProbe ??= {};
-    for (const url of addPlain().slice(0, 40)) {
+    for (const url of addPlain().filter(isAddLink).slice(0, 40)) {
       if (S.addProbe[url]) continue;
       S.addProbe[url] = {};
       api('/api/intake/probe', { method: 'POST', body: { url } })
@@ -1678,6 +1717,12 @@ async function submitAdd() {
   const file = $('#add-file').files[0];
   const uris = $('#add-uris').value.split('\n').map((l) => l.trim()).filter(Boolean);
   if (!file && !uris.length) { toast('Paste a link or pick a torrent file', 'error'); return; }
+  const bad = uris.filter((u) => !isAddLink(u));
+  if (bad.length) {
+    toast(`Not a link: “${bad[0].slice(0, 60)}”${bad.length > 1 ? ` and ${bad.length - 1} more` : ''}. Fix or remove ${bad.length > 1 ? 'them' : 'it'} to add.`, 'error');
+    $('#add-uris').focus();
+    return;
+  }
 
   const options = collectAddOptions();
   const positionRaw = $('#add-position').value.trim();
@@ -1736,13 +1781,25 @@ async function submitAdd() {
         groups.get(key).push(url);
       }
       const gids = [];
+      const done = [];
       for (const [key, list] of groups) {
         const own = { ...options };
         if (key === 'auto' || key === 'torrent') own['auto-route'] = 'true';
         else if (key.slice(4)) own.dir = key.slice(4);
         // "This computer", said outright: the default may be the phone.
-        const out = await api('/api/downloads', { method: 'POST', body: { uris: list, options: own, position, paused, target: 'local' } });
-        gids.push(...(out?.gids || []));
+        try {
+          const out = await api('/api/downloads', { method: 'POST', body: { uris: list, options: own, position, paused, target: 'local' } });
+          gids.push(...(out?.gids || []));
+          done.push(...list);
+        } catch (err) {
+          if (!done.length) throw err;
+          // Some went in: take those off the box, so adding again does not
+          // add them twice, and say what is left.
+          const left = uris.filter((u) => !done.includes(u));
+          $('#add-uris').value = left.join('\n');
+          renderAddFolders();
+          throw new Error(`Added ${done.length}; the ${left.length} left in the box were not: ${err.message}`);
+        }
       }
       added = { gids };
     }
@@ -1934,7 +1991,7 @@ const SIMPLE_OPTIONS = [
   ['max-overall-download-limit', 'Download speed limit', 'text', 'Across every download. Blank means no limit.'],
   ['max-overall-upload-limit', 'Upload speed limit', 'text', 'Torrents only. Blank means no limit.'],
   ['download-only', 'Torrents: download only', 'bool', 'Never seed: at most 1 B/s up while downloading, and stop the moment it finishes.'],
-  ['continue', 'Resume unfinished files', 'bool', 'Pick up a partial file where it stopped instead of starting over.'],
+  ['continue', 'Resume files from other programs', 'bool', 'Your downloads always resume. On, a file already in the folder with the same name is taken for a partial copy and written over; off, the new one gets a numbered name.'],
 ];
 
 const OPTION_GROUPS = [
@@ -1963,7 +2020,7 @@ const OPTION_GROUPS = [
     ['dir', 'Download folder', 'text'],
     ['file-allocation', 'File allocation', 'select:none,prealloc,trunc,falloc'],
     ['disk-cache', 'Disk cache', 'text'],
-    ['continue', 'Resume unfinished files', 'bool'],
+    ['continue', 'Resume files from other programs', 'bool'],
     ['allow-overwrite', 'Overwrite existing files', 'bool'],
     ['auto-file-renaming', 'Rename duplicates automatically', 'bool'],
     ['remote-time', 'Keep the server\'s timestamps', 'bool'],
@@ -3337,31 +3394,52 @@ function rulesChanged() {
     : names.length === 1 ? `${what} to ${names[0]}` : what;
 }
 
-/* Leaving the editor with unsaved edits asks once: Save, Discard or Keep
-   editing. `then` is where it was going. */
-function leaveRule(then) {
-  const { n, names } = ruleChanges();
-  if (!n) { then(); return; }
+/* Leaving unsaved edits asks once: Save, Discard or Keep editing. `then` is
+   where it was going, and only happens once the edits are saved or dropped. */
+function askLeave({ title, text, blocked, save, discard, then }) {
   document.querySelector('.leave-prompt')?.remove();
-  const blocked = rulesBlocked();
   const shade = document.createElement('div');
   shade.className = 'leave-prompt';
   shade.innerHTML = `<div class="card" role="dialog" aria-modal="true" aria-labelledby="leave-title">
-    <b id="leave-title">${escapeHtml(names.length === 1 ? `Save changes to ${names[0]}?` : 'Save your changes?')}</b>
-    <span class="hint">${blocked ? 'Some fields are not valid yet, so they can only be fixed or discarded.'
-      : `${n} unsaved change${n === 1 ? '' : 's'}.`}</span>
+    <b id="leave-title">${escapeHtml(title)}</b>
+    <span class="hint">${escapeHtml(blocked ? 'Some fields are not valid yet, so they can only be fixed or discarded.' : text)}</span>
     <div class="row"><button class="btn btn-text" data-a="keep">Keep editing</button>
       <button class="btn btn-text" data-a="discard">Discard</button>
       <button class="btn btn-primary" data-a="save"${blocked ? ' disabled' : ''}>Save</button></div></div>`;
-  const close = () => shade.remove();
+  const onKey = (e) => { if (e.key === 'Escape') { e.stopPropagation(); close(); } };
+  const close = () => { shade.remove(); document.removeEventListener('keydown', onKey, true); };
+  document.addEventListener('keydown', onKey, true);
   shade.addEventListener('click', async (e) => {
     const a = e.target.closest('[data-a]')?.dataset.a;
     if (e.target === shade || a === 'keep') close();
-    else if (a === 'discard') { close(); discardRules(); then(); }
-    else if (a === 'save') { close(); await saveRules(); then(); }
+    else if (a === 'discard') { close(); await discard(); then(); }
+    else if (a === 'save') { close(); if (await save()) then(); }
   });
   document.body.append(shade);
   shade.querySelector('[data-a="keep"]').focus();
+}
+
+function leaveRule(then) {
+  const { n, names } = ruleChanges();
+  if (!n) { then(); return; }
+  askLeave({
+    title: names.length === 1 ? `Save changes to ${names[0]}?` : 'Save your changes?',
+    text: `${n} unsaved change${n === 1 ? '' : 's'}.`,
+    blocked: rulesBlocked(), save: saveRules, discard: discardRules, then,
+  });
+}
+
+const settingsDirty = () => !$('#settings-savebar').hidden;
+
+function leaveSettings(then) {
+  if (!settingsDirty()) { then(); return; }
+  askLeave({
+    title: 'Save your settings?',
+    text: $('#settings-dirty').textContent,
+    blocked: false,
+    save: async () => { await saveGlobalOptions(); return !settingsDirty(); },
+    discard: discardSettings, then,
+  });
 }
 
 async function saveRules() {
@@ -3372,8 +3450,10 @@ async function saveRules() {
     S.ruleOrigins = S.rules.map((r) => r.name);
     toast('Actions saved', 'ok');
     renderRules();
+    return true;
   } catch (err) {
     toast(err.message, 'error');
+    return false;
   }
 }
 
@@ -3995,7 +4075,16 @@ function setFilter(filter) {
   renderDownloads();
 }
 
-function switchTab(name) {
+//: Changing tabs leaves unsaved Actions or Settings only by choice.
+function switchTab(name, then) {
+  const here = document.body.dataset.tab;
+  const go = () => { showTab(name); if (then) then(); };
+  if (here === 'rules' && name !== 'rules') leaveRule(go);
+  else if (here === 'settings' && name !== 'settings') leaveSettings(go);
+  else go();
+}
+
+function showTab(name) {
   $$('.tab').forEach((t) => t.classList.toggle('active', t.dataset.tab === name));
   $$('.rail [data-tab]').forEach((t) => t.classList.toggle('active', t.dataset.tab === name));
   $$('.rail [data-filter]').forEach((t) => t.classList.toggle('active', name === 'downloads' && t.dataset.filter === S.filter));
@@ -4054,9 +4143,12 @@ function init() {
 
   $$('.tab, .rail [data-tab]').forEach((tab) => tab.addEventListener('click', () => switchTab(tab.dataset.tab)));
   $$('[data-filter]').forEach((chip) => chip.addEventListener('click', () => {
-    switchTab('downloads');
-    setFilter(chip.dataset.filter);
+    switchTab('downloads', () => setFilter(chip.dataset.filter));
   }));
+  // Closing or reloading the page with unsaved Actions or Settings asks first.
+  window.addEventListener('beforeunload', (e) => {
+    if (ruleChanges().n || settingsDirty()) { e.preventDefault(); e.returnValue = ''; }
+  });
   $('#btn-add-rail').addEventListener('click', openAdd);
   $('#pane-close').addEventListener('click', () => { if (S.paneGid) toggleDetail(S.paneGid); });
   // Crossing the wide/narrow line moves the details between pane and row.

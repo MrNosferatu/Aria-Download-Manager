@@ -261,7 +261,11 @@ async function buildPayload(settings, item) {
   if (!isFetchable(url)) throw new Error('that link is not something aria2 can fetch');
   return {
     url,
-    filename: item.filename || filenameFromUrl(url, item.downloadAttr),
+    // Only a name that is known: the browser's, the link's download="…", or
+    // the server's from a probe. The last part of the URL is not one
+    // (/file?id=3, /dl/cd): sent as the name, it would override the name the
+    // server gives, which aria2 otherwise uses.
+    filename: item.filename || (item.downloadAttr ? filenameFromUrl(url, item.downloadAttr) : ''),
     referer: item.referer || '',
     // From the cookie store, for the file's own URL: document.cookie would be
     // the wrong site's (the page, not the file host) and miss HttpOnly ones.
@@ -301,6 +305,9 @@ const dialogStore = api.storage.session || api.storage.local;
 
 async function openDialog(settings, item) {
   const payload = await buildPayload(settings, item);
+  // The dialog shows a name from the start; it asks the server for the real
+  // one when this is only the URL's (nameGuessed).
+  payload.filename = payload.filename || filenameFromUrl(item.url, item.downloadAttr);
   payload.size = item.size > 0 ? item.size : null;
   payload.mime = item.mime || '';
   payload.fromBrowser = !!item.fromBrowser;
@@ -390,8 +397,32 @@ async function sendMany(urls, context, tabId) {
 }
 
 /* ------------------------------------------- browser downloads → aria2c */
+// Settings kept in memory, so a new download is held without first waiting on
+// storage: a small file can finish in the browser in that time.
+let interceptSettings = null;
+api.storage.onChanged.addListener(() => { interceptSettings = null; });
+async function settingsNow() {
+  if (!interceptSettings) interceptSettings = await loadSettings();
+  return interceptSettings;
+}
+
+// Hold the browser's download: paused if it is still running, or noted as
+// already finished (a small file can be done before this runs). Either way it
+// can still be kept for the browser, or dropped once the manager has it.
+async function holdBrowserDownload(id) {
+  try {
+    await api.downloads.pause(id);
+    return 'held';
+  } catch { /* finished, failed, or not pausable */ }
+  try {
+    const [found] = await api.downloads.search({ id });
+    if (found && found.state === 'complete') return 'finished';
+  } catch { /* gone */ }
+  return '';
+}
+
 api.downloads.onCreated.addListener(async (item) => {
-  const settings = await loadSettings();
+  const settings = await settingsNow();
   if (!settings.enabled) return;                      // master switch is off
   if (!settings.intercept) return;
   if (!/^https?:/i.test(item.url || '')) return;      // blob:/data: stay local
@@ -405,53 +436,59 @@ api.downloads.onCreated.addListener(async (item) => {
     return;
   }
 
-  // The whole point of this check: taking a download away from the browser and
-  // then discovering there is nowhere to put it loses the download. If the
-  // manager is not answering, do nothing at all and let the browser get on
-  // with it — a download that works is better than one that was ours.
+  // Hold it before anything slow, so it cannot quietly finish in the browser
+  // as well. Some sites only give the file to the browser and answer the
+  // manager with a web page (MediaFire's captcha, a login, a link good for
+  // one request): held, it can carry on in the browser untouched.
+  handedOff.add(item.id);
+  const hold = await holdBrowserDownload(item.id);
+  const keepInBrowser = async () => {
+    if (hold === 'held') await resumeInBrowser(item.id, item.url);
+    handedOff.delete(item.id);
+  };
+
+  // Taking a download away from the browser and then finding nowhere to put
+  // it loses the download: with the manager not answering, the browser keeps it.
   if (!(await managerReachable())) {
+    await keepInBrowser();
     if (settings.notifyErrors !== false) {
       notify('The manager is not running, so the browser is downloading this itself.', false);
     }
     return;
   }
 
-  const name = item.filename ? item.filename.split(/[\\/]/).pop() : '';
-  handedOff.add(item.id);
-  // Hold the browser's download, don't cancel it yet: some sites only give the
-  // file to the browser and answer the manager with a web page (MediaFire's
-  // captcha, a login, a link good for one request). Paused, it can carry on
-  // in the browser untouched if that turns out to be the case.
-  let held = false;
-  try {
-    await api.downloads.pause(item.id);
-    held = true;
-  } catch { /* already finished, or not pausable */ }
+  // Chromium has no name for it yet at this point; Firefox has the server's.
+  let name = item.filename ? item.filename.split(/[\\/]/).pop() : '';
 
   if (settings.askBeforeDownload) {
-    // The dialog decides: it cancels this one, or resumes it for the browser.
+    // The dialog decides: it drops this one, or lets the browser keep it.
     const opened = await sendOne({
       url: item.url, filename: name, referer: item.referrer || '',
       source: hostOf(item.referrer || item.url), size: item.totalBytes, mime: item.mime,
-      fromBrowser: true, browserId: held ? item.id : null,
+      fromBrowser: true, browserId: hold ? item.id : null,
     }, undefined);
     if (!opened.dialog) {
       // No window could open, so sendOne queued it directly (or failed to).
       if (opened.ok) await dropBrowserDownload(item.id);
-      else if (held) await resumeInBrowser(item.id, item.url);
+      else await keepInBrowser();
       handedOff.delete(item.id);
-    }
-    return;
-  } else if (held && await managerGetsPage(item, name)) {
-    await resumeInBrowser(item.id, item.url);
-    handedOff.delete(item.id);
-    if (settings.notifyErrors !== false) {
-      notify(`${name || 'This file'}: the site only gives it to the browser, so the browser is downloading it.`, false);
     }
     return;
   }
 
-  await dropBrowserDownload(item.id);
+  // Ask the manager to look at the link: the server's name for the file, and
+  // whether it gets a web page where the browser got a file.
+  const probe = await probeLink(item);
+  if (hold && probe && pageInsteadOfFile(name, item.mime, probe)) {
+    await keepInBrowser();
+    if (settings.notifyErrors !== false) {
+      notify(`${name || probe.name || 'This file'}: the site only gives it to the browser, so the browser is downloading it.`, false);
+    }
+    return;
+  }
+  // The server's name, when it answered: a probe that failed only has the
+  // URL's last part, which aria2 would beat with the server's own name.
+  if (!name && probe && probe.name && !probe.error) name = probe.name;
 
   const result = await sendOne({
     url: item.url,
@@ -464,10 +501,16 @@ api.downloads.onCreated.addListener(async (item) => {
     noDialog: true,
   }, undefined);
 
-  if (!result.ok) {
-    // The manager answered the ping and then failed anyway — it died in the
-    // gap, or rejected the URL. Either way the browser's download is already
-    // cancelled, so hand it back rather than leaving the user with nothing.
+  if (result.ok) {
+    // The manager has it: the browser's copy goes, finished or not.
+    await dropBrowserDownload(item.id);
+  } else if (hold) {
+    // The manager answered the ping and then failed anyway: the browser
+    // carries on with what it has.
+    noteHealth(false);
+    await keepInBrowser();
+    notify(`The manager could not take ${name || item.url}. The browser is downloading it instead.`, true);
+  } else {
     noteHealth(false);
     try {
       await api.downloads.download({ url: item.url });
@@ -479,11 +522,23 @@ api.downloads.onCreated.addListener(async (item) => {
   handedOff.delete(item.id);
 });
 
-// Cancel the browser's own copy and take it off its list.
+// Take the browser's own copy away: cancelled if still running, its file
+// deleted if it had already finished, and off its list either way.
 async function dropBrowserDownload(id) {
+  let finished = false;
   try {
-    await api.downloads.cancel(id);
-  } catch { /* already finished — carry on and queue it anyway */ }
+    const [found] = await api.downloads.search({ id });
+    finished = !!found && found.state === 'complete';
+  } catch { /* gone */ }
+  if (finished) {
+    try {
+      await api.downloads.removeFile(id);
+    } catch { /* already gone from disk */ }
+  } else {
+    try {
+      await api.downloads.cancel(id);
+    } catch { /* finished meanwhile — carry on and queue it anyway */ }
+  }
   try {
     await api.downloads.erase({ id });
   } catch { /* leaving the row is harmless */ }
@@ -493,6 +548,10 @@ async function dropBrowserDownload(id) {
 async function resumeInBrowser(id, url) {
   if (id !== null && id !== undefined) {
     try {
+      const [found] = await api.downloads.search({ id });
+      if (found && found.state === 'complete') return;  // the browser has it already
+    } catch { /* gone: start afresh below */ }
+    try {
       await api.downloads.resume(id);
       return;
     } catch { /* not resumable: fall through to a fresh download */ }
@@ -501,19 +560,18 @@ async function resumeInBrowser(id, url) {
   await api.downloads.download({ url });
 }
 
-// Ask the manager to look at the link: does it get a web page where the
-// browser got a file?
-async function managerGetsPage(item, name) {
+// What the manager gets for this link (its name, size, whether it is a web
+// page), or null when it could not look.
+async function probeLink(item) {
   try {
-    const probe = await request('/api/intake/probe', {
+    return await request('/api/intake/probe', {
       url: item.url,
       referer: item.referrer || null,
       cookie: (await cookieHeaderFor(item.url)) || null,
       userAgent: navigator.userAgent,
     });
-    return pageInsteadOfFile(name, item.mime, probe);
   } catch {
-    return false;
+    return null;
   }
 }
 

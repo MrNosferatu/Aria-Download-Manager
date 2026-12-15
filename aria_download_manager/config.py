@@ -50,7 +50,11 @@ DEFAULTS: dict[str, Any] = {
         "extra_args": [],
         "options": {
             "dir": str(Path.home() / "Downloads"),
-            "continue": "true",
+            # aria2 resumes its own unfinished downloads from their .aria2
+            # control file whatever this says. "true" only adds resuming onto a
+            # file it did not start, which also means a *different* file that
+            # happens to have the same name: it is written on top of it.
+            "continue": "false",
             "max-concurrent-downloads": "5",
             "max-connection-per-server": "16",
             "split": "16",
@@ -287,6 +291,7 @@ class Config:
             except OSError:
                 pass  # running on a read-only config is not fatal
         self._move_queue_limits(options)
+        self._settle_continue(options)
         if options.get("dir"):
             options["dir"] = str(expand(options["dir"]))
         # aria2 RPC and aria2c CLI both want plain strings.
@@ -314,6 +319,32 @@ class Config:
                     holder["torrent"][name] = max(0, int(str(value).strip()))
                 except ValueError:
                     pass
+        try:
+            self.save()
+        except OSError:
+            pass
+
+    def _settle_continue(self, options: dict) -> None:
+        """Once: turn off `continue`, which config.example.yaml used to set.
+
+        With it on, aria2 takes any file already at a download's path for a
+        partial copy of it and writes the rest on top, so a different file
+        with the same name was ruined and reported complete. Its own downloads
+        resume without it. A user who turns it back on afterwards keeps it.
+        """
+        done = self._user.get("migrated")
+        if not isinstance(done, list):
+            done = []
+        if "continue-off" in done:
+            return
+        user_options = self._user.get("aria2", {}).get("options", {})
+        if isinstance(user_options, dict) and "continue" in user_options:
+            user_options.pop("continue")
+            options["continue"] = DEFAULTS["aria2"]["options"]["continue"]
+        self._user["migrated"] = [*done, "continue-off"]
+        self.data["migrated"] = list(self._user["migrated"])
+        if not self.path.is_file():
+            return  # nothing written yet; the next save records it
         try:
             self.save()
         except OSError:
