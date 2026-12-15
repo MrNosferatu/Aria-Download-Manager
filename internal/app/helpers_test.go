@@ -27,3 +27,22 @@ func TestHelpers(t *testing.T) {
 	check("PieceMap handles a half-done bitfield", reflect.DeepEqual(pm("f0", 8, 2), []any{int64(100), int64(0)}), pm("f0", 8, 2))
 	check("PieceMap tolerates no bitfield", len(pm("", 0, 256)) == 0)
 }
+
+func TestReportedTarget(t *testing.T) {
+	paths := []string{"/dl/Top/a.jpg", "/dl/Top/Sub/b.jpg"}
+	refused := func(wanted string) bool { _, err := reportedTarget(wanted, paths, "/dl"); return err != nil }
+	if got, _ := reportedTarget("/dl/Top/a.jpg", paths, "/dl"); got != "/dl/Top/a.jpg" {
+		t.Error("a reported file opens", got)
+	}
+	if got, _ := reportedTarget("/dl/Top/Sub/", paths, "/dl"); got != "/dl/Top/Sub" {
+		t.Error("a folder of its tree opens", got)
+	}
+	if !refused("/dl") {
+		t.Error("the download folder itself does not")
+	}
+	for _, w := range []string{"/", "/dl/Other", "/dl/Top/Sub/../../etc", "/dl/To"} {
+		if !refused(w) {
+			t.Error("refused:", w)
+		}
+	}
+}
