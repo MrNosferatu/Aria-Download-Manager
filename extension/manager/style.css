@@ -271,6 +271,11 @@ body:has(.tabpane.active .savebar:not([hidden])) .toasts { bottom: 112px; }
   .filterbar .chip { flex: none; }
 }
 @media (min-width: 1100px) { .add-narrow { display: none !important; } }
+/* The header's toggles carry a word: an icon alone left them guessed at. */
+.topbar .hdr { color: var(--on-surface-var); padding-inline: 10px; flex: none; }
+.topbar .hdr:hover { color: var(--on-surface); }
+.topbar .hdr.is-active { background: var(--secondary-container); color: var(--on-secondary-container); }
+@media (max-width: 1240px) { .topbar .hdr > span { display: none; } .topbar .hdr { padding-inline: 10px 6px; } }
 @media (max-width: 760px) {
   .topbar { gap: 12px; padding: 8px 12px; }
   .topbar .spark, .topbar .rate.small, .topbar .logo { display: none; }

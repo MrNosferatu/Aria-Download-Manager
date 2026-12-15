@@ -1239,6 +1239,12 @@ def test_download_only_migration(tmp_dir: Path) -> None:
     argv = Aria2Supervisor(cfg, None, lambda *a, **k: None).build_argv()
     check("so aria2c is never given it", not any("download-only" in a for a in argv))
     check("and starts with uploads at the floor", "--max-overall-upload-limit=1" in argv, str(argv))
+    cfg.data["slow_mode"] = {"enabled": True, "download_limit": "200K"}
+    argv = Aria2Supervisor(cfg, None, lambda *a, **k: None).build_argv()
+    check("slow mode starts aria2c at the slow limit",
+          "--max-overall-download-limit=200K" in argv
+          and sum(a.startswith("--max-overall-download-limit=") for a in argv) == 1, str(argv))
+    cfg.data["slow_mode"] = {"enabled": False, "download_limit": "200K"}
     rewritten = yaml.safe_load(path.read_text())
     check("the config file itself is repaired",
           "download-only" not in rewritten["aria2"]["options"]
@@ -1582,6 +1588,41 @@ async def test_torrent_controls(tmp_dir: Path) -> None:
         check("switching off restores the configured upload limit",
               fake.global_options["max-overall-upload-limit"] == "512K",
               fake.global_options["max-overall-upload-limit"])
+
+        # --- slow mode: one switch caps every download, then gives it back
+        await post("/api/global/options", {"options": {"max-overall-download-limit": "4M"}})
+        status, _ = await post("/api/global/options", {"options": {"slow-mode": "true"}})
+        check("slow mode is accepted as a global option", status == 200)
+        check("it caps aria2's overall download at the slow limit (1M by default)",
+              fake.global_options["max-overall-download-limit"] == "1M",
+              fake.global_options["max-overall-download-limit"])
+        _, opts = await get("/api/global/options")
+        check("the settings form reads it back, with the normal download limit",
+              opts["slow-mode"] == "true" and opts["slow-mode-limit"] == "1M"
+              and opts["max-overall-download-limit"] == "4M",
+              json.dumps({k: opts.get(k) for k in ("slow-mode", "slow-mode-limit", "max-overall-download-limit")}))
+        _, state = await get("/api/state")
+        check("the state says slow mode is on", state.get("slowMode") == {"enabled": True, "limit": "1M"},
+              json.dumps(state.get("slowMode")))
+        await post("/api/global/options", {"options": {"max-overall-download-limit": "8M"}})
+        check("editing the normal limit while slow keeps the slow one live",
+              fake.global_options["max-overall-download-limit"] == "1M",
+              fake.global_options["max-overall-download-limit"])
+        await post("/api/global/options", {"options": {"slow-mode-limit": "300k"}})
+        check("a new slow limit applies at once while on",
+              fake.global_options["max-overall-download-limit"] == "300K",
+              fake.global_options["max-overall-download-limit"])
+        status, _ = await post("/api/global/options", {"options": {"slow-mode-limit": "0"}})
+        check("a slow limit of 0 (no limit) is refused", status == 400)
+        persisted = yaml.safe_load(config_path.read_text())
+        check("slow mode is saved as a manager setting",
+              persisted["slow_mode"] == {"enabled": True, "download_limit": "300K"}
+              and persisted["aria2"]["options"]["max-overall-download-limit"] == "8M"
+              and "slow-mode" not in persisted["aria2"]["options"], json.dumps(persisted))
+        await post("/api/global/options", {"options": {"slow-mode": "false"}})
+        check("switching off restores the normal download limit",
+              fake.global_options["max-overall-download-limit"] == "8M",
+              fake.global_options["max-overall-download-limit"])
 
     server.stop()
     with contextlib.suppress(asyncio.TimeoutError):

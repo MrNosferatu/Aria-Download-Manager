@@ -499,7 +499,7 @@ Item {
                         hoverEnabled: true
                         cursorShape: Qt.PointingHandCursor
                         onClicked: {
-                            if (paneHead.live)
+                            if (paneHead.live && !(paneHead.d.completed > 0))
                                 manager.service.removeDownload(paneHead.d.gid, true, "Cancelled and cleaned up")
                             else
                                 pane.confirmingRemove = true
@@ -529,7 +529,9 @@ Item {
 
                     StyledText {
                         width: parent.width
-                        text: paneHead.d.fileExists === false ? "The file is already gone." : "Remove from the list. Keep the file on disk?"
+                        wrapMode: Text.WordWrap
+                        text: paneHead.live ? "Cancel it? The " + Fmt.bytes(paneHead.d.completed || 0) + " downloaded so far is deleted."
+                              : paneHead.d.fileExists === false ? "The file is already gone." : "Remove from the list. Keep the file on disk?"
                         font.pixelSize: Theme.fontSizeSmall
                         color: Theme.surfaceText
                     }
@@ -540,26 +542,28 @@ Item {
                         PillButton {
                             size: 32
                             kind: "filled"
-                            text: paneHead.d.fileExists === false ? "Remove entry" : "Keep file"
+                            text: paneHead.live ? "Keep downloading" : paneHead.d.fileExists === false ? "Remove entry" : "Keep file"
                             onClicked: {
                                 pane.confirmingRemove = false
-                                manager.service.removeDownload(paneHead.d.gid, false, "Removed")
+                                if (!paneHead.live)
+                                    manager.service.removeDownload(paneHead.d.gid, false, "Removed")
                             }
                         }
 
                         PillButton {
-                            visible: paneHead.d.fileExists !== false
+                            visible: paneHead.live || paneHead.d.fileExists !== false
                             size: 32
                             kind: "dangerTonal"
-                            text: "Delete file"
+                            text: paneHead.live ? "Cancel and delete" : "Delete file"
                             onClicked: {
                                 pane.confirmingRemove = false
-                                manager.service.removeDownload(paneHead.d.gid, true, "Removed with its file")
+                                manager.service.removeDownload(paneHead.d.gid, true, paneHead.live ? "Cancelled and cleaned up" : "Removed with its file")
                             }
                         }
 
                         PillButton {
                             size: 32
+                            visible: !paneHead.live
                             kind: "text"
                             text: "Cancel"
                             onClicked: pane.confirmingRemove = false

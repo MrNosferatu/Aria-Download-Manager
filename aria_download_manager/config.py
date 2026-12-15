@@ -89,6 +89,12 @@ DEFAULTS: dict[str, Any] = {
         "file": str(DEFAULT_STATE_DIR / "history.json"),
         "max_entries": 2000,
     },
+    # Slow mode: one switch that caps every download at download_limit and
+    # gives the normal limit back when off (see slowmode.py).
+    "slow_mode": {
+        "enabled": False,
+        "download_limit": "1M",
+    },
     # Torrents: never seed, and upload as little as aria2 allows while
     # downloading. Managed by the manager (see seeding.py), not an aria2 option.
     "torrent": {

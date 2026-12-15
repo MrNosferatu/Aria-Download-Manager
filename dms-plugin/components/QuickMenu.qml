@@ -47,7 +47,7 @@ DankPopout {
         if (!svc)
             return ""
         if (svc.sessionPaused)
-            return "Session paused"
+            return "Transfers halted"
         if (menu.busy)
             return svc.activeCount + " downloading"
         if (svc.pausedCount > 0 && svc.queuedCount > 0)
@@ -208,9 +208,16 @@ DankPopout {
                                //: Halts every transfer, keeping each download as it is.
                                {
                                    "icon": "pause_circle",
-                                   "text": "Pause session",
+                                   "text": "Halt transfers",
                                    "toggle": svc.sessionPaused,
                                    "action": () => svc.toggleSession()
+                               },
+                               //: One speed cap for everything, the normal limit back when off.
+                               {
+                                   "icon": "speed",
+                                   "text": "Slow mode · " + svc.slowLimitText,
+                                   "toggle": svc.slowMode,
+                                   "action": () => svc.setSlowMode(!svc.slowMode)
                                },
                                {
                                    "icon": "auto_fix_high",

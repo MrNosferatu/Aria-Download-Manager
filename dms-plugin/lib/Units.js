@@ -17,6 +17,7 @@ var DEFAULT_UNIT = 2
 // aria2 options that take a speed or a size, wherever they are shown.
 var OPTIONS = {
     "max-overall-download-limit": "speed",
+    "slow-mode-limit": "speed",
     "max-download-limit": "speed",
     "max-overall-upload-limit": "speed",
     "max-upload-limit": "speed",

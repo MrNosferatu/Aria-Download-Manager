@@ -53,6 +53,7 @@ Item {
         ["split", "Parts per download", "stepper", "One file is fetched in this many pieces at once", 1, 0],
         ["max-overall-download-limit", "Download speed limit", "text", "Across every download. Blank means no limit"],
         ["max-overall-upload-limit", "Upload speed limit", "text", "Torrents only. Blank means no limit"],
+        ["slow-mode-limit", "Slow mode speed", "text", "The cap Slow mode (in the menu) puts on every download"],
         ["download-only", "Torrents: download only", "bool", "Never seed: at most 1 B/s up while downloading, and stop the moment it finishes"],
         ["continue", "Resume files from other programs", "bool", "Your downloads always resume. On, a file already in the folder with the same name is taken for a partial copy and written over; off, the new one gets a numbered name"]
     ]
@@ -65,7 +66,7 @@ Item {
         },
         {
             "title": "Speed",
-            "options": [["max-overall-download-limit", "Download limit, all downloads", "text"], ["max-download-limit", "Download limit, each download", "text"], ["max-overall-upload-limit", "Upload limit, all downloads", "text"], ["max-upload-limit", "Upload limit, each download", "text"], ["lowest-speed-limit", "Give up below this speed", "text"]]
+            "options": [["max-overall-download-limit", "Download limit, all downloads", "text"], ["max-download-limit", "Download limit, each download", "text"], ["max-overall-upload-limit", "Upload limit, all downloads", "text"], ["max-upload-limit", "Upload limit, each download", "text"], ["lowest-speed-limit", "Give up below this speed", "text"], ["slow-mode", "Slow mode", "bool"], ["slow-mode-limit", "Slow mode speed", "text"]]
         },
         {
             "title": "Files",

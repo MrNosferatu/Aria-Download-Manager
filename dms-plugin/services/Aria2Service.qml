@@ -6,6 +6,7 @@ import Quickshell
 import Quickshell.Io
 import qs.Common
 import qs.Services
+import "../lib/Fmt.js" as Fmt
 
 // Single connection to the Aria Download Manager daemon, shared by every widget
 // instance (bar, control center, popout) so multi-monitor setups still open
@@ -71,9 +72,23 @@ Singleton {
 
     function toggleSession() {
         if (sessionPaused)
-            post("/api/session/resume", null, "Session resumed")
+            post("/api/session/resume", null, "Transfers resumed")
         else
-            post("/api/session/pause", null, "Session paused: transfers halted, downloads kept as they are")
+            post("/api/session/pause", null, "Transfers halted: each download kept as it is")
+    }
+
+    //: Slow mode (the manager's slowmode.py): every download capped at one
+    //: speed until it is switched off, then the normal limit comes back.
+    readonly property var slow: (snapshot && snapshot.slowMode) || ({})
+    readonly property bool slowMode: slow.enabled === true
+    readonly property string slowLimitText: Fmt.speed(Fmt.parseSize(slow.limit || "1M") || 0)
+
+    function setSlowMode(on) {
+        post("/api/global/options", {
+                 "options": {
+                     "slow-mode": on ? "true" : "false"
+                 }
+             }, on ? "Slow mode on: downloads capped at " + slowLimitText : "Slow mode off: normal speed")
     }
 
     //: Its data is all on disk: finished, or a torrent that is sharing (a

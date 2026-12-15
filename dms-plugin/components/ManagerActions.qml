@@ -40,8 +40,8 @@ Row {
         visible: actions.connected
         iconName: actions.usable && actions.service.sessionPaused ? "play_circle" : "pause_circle"
         tooltipText: actions.usable && actions.service.sessionPaused
-                     ? "Resume the session (" + actions.service.sessionHeld + " halted)"
-                     : "Pause the session: halt every transfer, keep each download as it is"
+                     ? "Resume transfers (" + actions.service.sessionHeld + " halted)"
+                     : "Halt transfers: everything stops for now, each download kept as it is. Pause all pauses each one instead"
         buttonSize: 36
         iconSize: 20
         iconColor: actions.usable && actions.service.sessionPaused ? Theme.primary : Theme.surfaceText

@@ -36,6 +36,7 @@ import aiohttp
 
 from .config import Config, expand, stringify
 from .seeding import truthy
+from . import slowmode
 
 ENGINE = "qbittorrent"
 PREFIX = "qb-"
@@ -734,7 +735,7 @@ class QBEngine:
     async def apply_settings(self) -> None:
         """Bring qBittorrent's own preferences in line with the manager's."""
         prefs: dict[str, Any] = {
-            "dl_limit": parse_speed(self._configured("max-overall-download-limit")),
+            "dl_limit": parse_speed(slowmode.live_limit(self.cfg)),
         }
         folder = stringify(self.cfg.get("aria2.options.dir", "") or "")
         if folder:
@@ -807,7 +808,7 @@ class QBEngine:
 
     async def set_global_limits(self, options: dict) -> None:
         prefs: dict[str, Any] = {}
-        if "max-overall-download-limit" in options:
+        if "max-overall-download-limit" in options and not slowmode.enabled(self.cfg):
             prefs["dl_limit"] = parse_speed(options["max-overall-download-limit"])
         if "max-overall-upload-limit" in options and not self.download_only:
             prefs["up_limit"] = parse_speed(options["max-overall-upload-limit"])
@@ -817,6 +818,11 @@ class QBEngine:
             prefs.update(self._seeding_prefs())
         if prefs and self.ready:
             await self.client.set_preferences(prefs)
+
+    async def apply_download_limit(self) -> None:
+        """The download limit in force now: slow mode's, or the normal one."""
+        if self.ready:
+            await self.client.set_preferences({"dl_limit": parse_speed(slowmode.live_limit(self.cfg))})
 
     async def set_download_only(self) -> None:
         self._stopping.clear()

@@ -87,10 +87,17 @@ More in [dms-plugin/README.md](dms-plugin/README.md).
   started if it is not running). The installer asks to make this the default;
   to do it later: `xdg-mime default aria-download-manager.desktop
   application/x-bittorrent x-scheme-handler/magnet`.
-- **Pause the session** (the ⏸ circle in the manager's header, the popup, the
-  DankBar panel): like qBittorrent's, every transfer halts but each download
-  keeps its state — a running one still shows as running — and resuming the
-  session carries on from exactly there; anything added meanwhile waits.
+- **Halt transfers** (*Halt* in the manager's header and the popup, *Halt
+  transfers* in the DankBar menu): like qBittorrent's "pause session", every
+  transfer halts but each download keeps its state — a running one still shows
+  as running — and resuming carries on from exactly there; anything added
+  meanwhile waits. *Pause all* instead pauses each download.
+- **Slow mode** (*Slow* in the manager's header, a switch in the popup and the
+  DankBar menu): caps every download, aria2 and qBittorrent alike, at one speed
+  (1 MiB/s unless changed in Settings → *Slow mode speed*); off, the normal
+  download limit is back.
+- **Rows:** right-click a download for its actions; Delete removes the one
+  selected (asking first, as its button does).
   **Pause all / Resume all** can be limited to torrents or to direct links
   (the ▾ beside Pause all, or the popup's *All · Torrents · Direct*).
 - **Manager page / DankBar panel:** downloads with details (files, peers,

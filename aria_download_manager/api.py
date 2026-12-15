@@ -42,6 +42,7 @@ from .afterall import AfterAll
 from .config import DEFAULT_STATE_DIR
 from . import routing as routing_mod
 from . import seeding
+from . import slowmode
 
 VERSION = "1.1.1"
 
@@ -520,6 +521,9 @@ def create_app(cfg: Config) -> FastAPI:
     vpn = vpn_mod.Vpn(cfg, DEFAULT_STATE_DIR,
                       lambda level, message, **kw: store.add_event(level, message, **kw))
     qb.prepare_torrent = lambda options, data: router.apply(options, torrent=data)
+    # One switch that caps every download's speed, and gives it back (slowmode.py).
+    slow = slowmode.SlowMode(cfg, rpc, qb,
+                             lambda level, message, **kw: store.add_event(level, message, **kw))
     poller.sources.append(qb.poll)
     # Downloads on a paired phone (remote/): rows like any other engine's.
     remote = _remote_engine(cfg, store, poller)
@@ -540,6 +544,7 @@ def create_app(cfg: Config) -> FastAPI:
     poller.observers.append(aria2_view(router.observe))
     poller.observers.append(aria2_view(download_only.observe))
     poller.extras["torrent"] = download_only.public_state
+    poller.extras["slowMode"] = slow.public_state
     # A magnet's metadata fetch has done its job the moment the real torrent
     # exists. aria2 keeps the finished husk in its stopped list, where it shows
     # as a completed download whose file is missing; drop it instead.
@@ -654,6 +659,11 @@ def create_app(cfg: Config) -> FastAPI:
                 await download_only.apply()
             except Exception as exc:
                 store.add_event("error", f"Could not cap torrent uploads: {exc}")
+        if slow.enabled:
+            try:
+                await rpc.change_global_option({"max-overall-download-limit": slow.limit})
+            except Exception as exc:
+                store.add_event("error", f"Could not turn slow mode on: {exc}")
         await qb.start()
         await vpn.start()
         if remote is not None:
@@ -1617,6 +1627,11 @@ def create_app(cfg: Config) -> FastAPI:
         if download_only.enabled:
             # Live it is held at the floor; show what applies once this is off.
             options["max-overall-upload-limit"] = download_only.configured_upload_limit()
+        options[slowmode.KEY] = "true" if slow.enabled else "false"
+        options[slowmode.LIMIT_KEY] = slow.limit
+        if slow.enabled:
+            # Live it runs at the slow limit; show the normal one.
+            options["max-overall-download-limit"] = slow.configured_limit()
         options.update(qb.queue_options())
         return options
 
@@ -1627,6 +1642,13 @@ def create_app(cfg: Config) -> FastAPI:
             raise HTTPException(400, "no options given")
         # Not an aria2 option: it must never reach aria2c's command line.
         wanted = options.pop(seeding.KEY, None)
+        slow_wanted = options.pop(slowmode.KEY, None)
+        slow_limit = options.pop(slowmode.LIMIT_KEY, None)
+        if slow_limit is not None:
+            try:
+                slow_limit = slowmode.valid_limit(slow_limit)
+            except ValueError as exc:
+                raise HTTPException(400, str(exc)) from None
         # qBittorrent's queue limits: the manager's own, never aria2 options.
         queue = {k: options.pop(k) for k in list(options) if k in qbt.QUEUE_OPTIONS}
         queue_applied: dict[str, str] = {}
@@ -1642,18 +1664,26 @@ def create_app(cfg: Config) -> FastAPI:
         if wanted is not None and seeding.truthy(wanted) != download_only.enabled:
             await download_only.set(seeding.truthy(wanted))
             await qb.set_download_only()
+        if slow_wanted is not None or slow_limit is not None:
+            await slow.set(None if slow_wanted is None else slowmode.truthy(slow_wanted), slow_limit)
+        slow_applied = {k: v for k, v in ((slowmode.KEY, slow_wanted), (slowmode.LIMIT_KEY, slow_limit))
+                        if v is not None}
         if not options:
-            applied = dict(queue_applied)
+            applied = {**queue_applied, **slow_applied}
             if wanted is not None:
                 applied[seeding.KEY] = wanted
             store.add_event("info", "Global options updated: " + ", ".join(applied))
             poller.poke()
             return {"ok": True, "applied": applied, "pending": {}}
         held = download_only.enabled and "max-overall-upload-limit" in options
+        slow_held = slow.enabled and "max-overall-download-limit" in options
         live_options = dict(options)
         if held:
             # Saved for when download-only is switched off; the floor stays live.
             live_options.pop("max-overall-upload-limit")
+        if slow_held:
+            # Saved for when slow mode is switched off; the slow limit stays live.
+            live_options.pop("max-overall-download-limit")
         if live_options:
             await rpc.change_global_option(live_options)
         try:
@@ -1678,7 +1708,8 @@ def create_app(cfg: Config) -> FastAPI:
             live = {}
         applied, pending = {}, {}
         for key, value in options.items():
-            if isinstance(value, list) or not live or (held and key == "max-overall-upload-limit"):
+            if (isinstance(value, list) or not live or (held and key == "max-overall-upload-limit")
+                    or (slow_held and key == "max-overall-download-limit")):
                 applied[key] = value
             elif str(live.get(key)) == str(value):
                 applied[key] = value
@@ -1688,6 +1719,7 @@ def create_app(cfg: Config) -> FastAPI:
         if wanted is not None:
             applied[seeding.KEY] = wanted
         applied.update(queue_applied)
+        applied.update(slow_applied)
         note = "Global options updated: " + ", ".join(applied) if applied else ""
         if pending:
             note = (note + "; " if note else "") + (

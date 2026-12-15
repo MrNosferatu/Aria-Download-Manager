@@ -100,8 +100,10 @@ Rectangle {
     //: `range` asks the tab to select everything from the last row clicked.
     signal toggleSelected(bool range)
 
+    //: Cancelling throws away what already arrived, so once anything has,
+    //: it asks first. Nothing yet: nothing to lose, so it just goes.
     function askRemove() {
-        if (!finished) {
+        if (!finished && !(dl.completed > 0)) {
             service.removeDownload(gid, true, "Cancelled and cleaned up")
             return
         }
@@ -285,7 +287,7 @@ Rectangle {
         }
         if (dl.sessionHeld)
             return (dl.total ? Fmt.bytes(dl.completed) + " of " + Fmt.bytes(dl.total) : Fmt.bytes(dl.completed))
-                    + " · " + (status === "waiting" ? "Queued" : "Halted") + " · session paused"
+                    + " · " + (status === "waiting" ? "Queued" : "Halted") + " · transfers halted"
         if (heldForChoice)
             return "Waiting for you — pick files, then start" + (dl.total ? " · " + Fmt.bytes(dl.total) : "")
         if (fetchingDetails && status === "paused")
@@ -996,7 +998,8 @@ Rectangle {
     }
 
     // ---- remove confirmation --------------------------------------------
-    //: Only ever shown for a finished download — see askRemove(). The safe
+    //: A finished download, or a running one with data to lose — see
+    //: askRemove(). The safe
     //: choice is the primary button. With the file already gone there is
     //: nothing to keep or delete, so the question shrinks to one button.
     Column {
@@ -1019,7 +1022,10 @@ Rectangle {
         }
 
         StyledText {
-            text: "Remove from the list. Keep the file on disk?"
+            width: parent.width
+            wrapMode: Text.WordWrap
+            text: row.finished ? "Remove from the list. Keep the file on disk?"
+                               : "Cancel it? The " + Fmt.bytes(row.dl.completed || 0) + " downloaded so far is deleted."
             font.pixelSize: Theme.fontSizeSmall + 1
             color: Theme.surfaceText
         }
@@ -1029,6 +1035,26 @@ Rectangle {
             spacing: 6
 
             PillButton {
+                visible: !row.finished
+                text: "Keep downloading"
+                size: 30
+                kind: "filled"
+                onClicked: row.confirmingRemove = false
+            }
+
+            PillButton {
+                visible: !row.finished
+                text: "Cancel and delete"
+                size: 30
+                kind: "dangerFilled"
+                onClicked: {
+                    row.confirmingRemove = false
+                    row.service.removeDownload(row.gid, true, "Cancelled and cleaned up")
+                }
+            }
+
+            PillButton {
+                visible: row.finished
                 text: "Keep file"
                 size: 30
                 kind: "filled"
@@ -1039,6 +1065,7 @@ Rectangle {
             }
 
             PillButton {
+                visible: row.finished
                 text: "Delete file"
                 size: 30
                 kind: "dangerFilled"
@@ -1049,6 +1076,7 @@ Rectangle {
             }
 
             PillButton {
+                visible: row.finished
                 text: "Cancel"
                 size: 30
                 kind: "text"

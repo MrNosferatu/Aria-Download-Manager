@@ -129,6 +129,7 @@ const DEFAULT_UNIT = 2;
 
 const UNIT_OPTIONS = {
   'max-overall-download-limit': 'speed',
+  'slow-mode-limit': 'speed',
   'max-download-limit': 'speed',
   'max-overall-upload-limit': 'speed',
   'max-upload-limit': 'speed',
@@ -325,6 +326,7 @@ function applyState(state) {
   flip.disabled = !aria2.running || (!busy && !waiting);
   $('#btn-flip-kind').disabled = !aria2.running;
   renderSession();
+  renderSlow();
   $('#btn-purge').disabled = !((counts.stopped || 0) + pastEntries().length > 0);
   renderVpnStatus();
   renderPhones();
@@ -628,7 +630,22 @@ function buildRow(gid) {
   // happens; otherwise a click anywhere on it opens or folds the detail, as a
   // finished row's does. Its buttons do their own thing, bar the tile, which
   // is the detail's own button.
+  // Right-click: the row's actions as a menu at the pointer, the same ones
+  // its button and More strip offer.
+  $('.dl-main', row).addEventListener('contextmenu', (e) => {
+    if (S.selecting || e.target.closest('input, a')) return;
+    const dl = (S.state?.downloads || []).find((d) => d.gid === gid);
+    if (!dl) return;
+    e.preventDefault();
+    S.lastRowGid = gid;
+    const primary = primaryFor(dl);
+    popMenu(e.clientX, e.clientY, [
+      ...(primary ? [mkAction(primary[0], primary[1], primary[2])] : []),
+      ...moreFor(dl),
+    ]);
+  });
   $('.dl-main', row).addEventListener('click', (e) => {
+    S.lastRowGid = gid;
     const control = e.target.closest('button, input, select, a');
     if (control && control !== row._refs.tile) return;
     if (!S.selecting) {
@@ -684,7 +701,7 @@ function metaFor(dl) {
   // Held by the session pause: shown as it was, said plainly that it waits.
   if (dl.sessionHeld) {
     const where = dl.total ? `${fmtBytes(dl.completed)} of ${fmtBytes(dl.total)}` : fmtBytes(dl.completed);
-    return `${where} · ${dl.status === 'waiting' ? 'Queued' : 'Halted'} · session paused`;
+    return `${where} · ${dl.status === 'waiting' ? 'Queued' : 'Halted'} · transfers halted`;
   }
   if (dl.isMetadata && dl.status === 'paused') return 'Paused · before the file list';
   if (dl.isMetadata) return `Asking peers for the file list · ${dl.connections || 0} connected`;
@@ -870,7 +887,12 @@ function primaryFor(dl) {
   if (dl.isMetadata && dl.status !== 'active' && dl.status !== 'paused') return null;
   if (dl.engine === 'remote') return remotePrimary(dl);
   if (dl.status === 'active') return ['pause', 'Pause', () => post(`/api/download/${gid}/pause`)];
-  if (dl.status === 'paused') return ['play', 'Resume', () => post(`/api/download/${gid}/resume`)];
+  if (dl.status === 'paused') {
+    // A torrent held before its first byte (for its file choice) has not
+    // started yet: one button that says so, not Resume and Start side by side.
+    const fresh = (dl.isTorrent || dl.engine === 'qbittorrent') && !(Number(dl.completed) > 0);
+    return ['play', fresh ? 'Start download' : 'Resume', () => post(`/api/download/${gid}/resume`, null, fresh ? 'Started' : '')];
+  }
   if (dl.status === 'waiting') {
     return ['top', 'Start next', () => post(`/api/download/${gid}/position`, { pos: 0, how: 'POS_SET' })];
   }
@@ -953,14 +975,14 @@ function moreFor(dl) {
     out.push(mkAction('retry', 'Download again', () => post(`/api/download/${gid}/retry`, null, 'Added again')));
   }
   out.push(mkAction('info', S.expanded.has(gid) || S.paneGid === gid ? 'Hide details' : 'Details', () => {
-    toggleMore(gid);
+    foldMore(gid);
     toggleDetail(gid);
   }));
   // A download still in flight is being cancelled (a cross); one that has
   // stopped is being thrown away (the bin). A half-written part file is never
   // worth keeping, so cancelling takes it along.
   out.push(mkAction(live ? 'close' : 'trash', live ? 'Cancel and remove' : 'Remove…', () => {
-    toggleMore(gid);
+    foldMore(gid);
     askRemove(S.state?.downloads?.find((d) => d.gid === gid) || dl);
   }, 'btn btn-sm btn-danger'));
   return out;
@@ -977,6 +999,17 @@ function popMenu(x, y, items) {
   for (const item of items) {
     if (!item) {
       menu.append(Object.assign(document.createElement('hr'), {}));
+      continue;
+    }
+    // A ready button (a row's action): restyled as a menu item.
+    if (item instanceof HTMLElement) {
+      const danger = item.classList.contains('btn-danger');
+      item.className = danger ? 'danger' : '';
+      item.type = 'button';
+      item.setAttribute('role', 'menuitem');
+      item.removeAttribute('title');
+      item.addEventListener('click', () => close(), { capture: true });
+      menu.append(item);
       continue;
     }
     // A string is a small heading over the items after it.
@@ -1009,6 +1042,30 @@ function popMenu(x, y, items) {
   document.addEventListener('pointerdown', away, true);
   document.addEventListener('keydown', key, true);
   document.addEventListener('scroll', close, true);
+}
+
+//: Folds a row's More strip if it is open (a menu item may run from elsewhere).
+function foldMore(gid) {
+  const row = S.rows.get(gid);
+  if (row && !row._refs.more.hidden) toggleMore(gid);
+}
+
+//: Delete: remove the download in the pane, or the row last clicked, asking
+//: first as its own button does. With rows ticked, the bulk Remove.
+function deleteKey(e) {
+  if (e.key !== 'Delete' || e.ctrlKey || e.altKey || e.metaKey) return;
+  if (e.target.closest?.('input, textarea, select, [contenteditable="true"]')) return;
+  if (document.querySelector('dialog[open], .popmenu') || !$('#tab-downloads').classList.contains('active')) return;
+  if (S.selecting) {
+    if (S.selection.size && !$('#bulk-bar').hidden) { e.preventDefault(); $('#bulk-remove').click(); }
+    return;
+  }
+  const gid = S.paneGid && !S.paneGid.startsWith('h:') ? S.paneGid
+    : e.target.closest?.('.dl')?.dataset.gid || S.lastRowGid;
+  const dl = gid && (S.state?.downloads || []).find((d) => d.gid === gid);
+  if (!dl) return;
+  e.preventDefault();
+  askRemove(dl);
 }
 
 function toggleMore(gid) {
@@ -1189,8 +1246,6 @@ function renderDetail(host, gid, data) {
         <div class="dsec-head">
           <h3>Files</h3>
           <span class="hint" data-role="d-saved"></span>
-          <span class="spacer"></span>
-          <button class="btn btn-sm btn-primary" data-role="d-start" hidden>Start download</button>
         </div>
         <div data-role="d-tree"></div>
       </section>
@@ -1208,10 +1263,6 @@ function renderDetail(host, gid, data) {
     const more = host.querySelector('[data-role="d-more"]');
     more.open = Boolean(draft.moreOpen);
     more.addEventListener('toggle', () => { draft.moreOpen = more.open; });
-    host.querySelector('[data-role="d-start"]').addEventListener('click', (e) => {
-      e.currentTarget.disabled = true;
-      act(`/api/download/${gid}/resume`, { method: 'POST' }, 'Started').catch(() => {});
-    });
   }
   const $d = (role) => host.querySelector(`[data-role="${role}"]`);
 
@@ -1236,9 +1287,6 @@ function renderDetail(host, gid, data) {
       draft.tree.update(files, levels);
     }
   }
-  // A torrent held for its file choice says how to go on.
-  $d('d-start').hidden = !(isTorrent && st.status === 'paused');
-  $d('d-start').disabled = false;
 
   // ---- options, built once
   if (!draft.options) {
@@ -1452,6 +1500,7 @@ function openAdd() {
     if (phones.some((d) => d.id === to)) { S.addTarget = to; renderAddTarget(); }
   }).catch(() => {});
   S.addChoice = '';
+  S.addPickTouched = false;
   S.addOverrides = {};
   S.addVpn = 'auto';
   $('#add-dialog').showModal();
@@ -1807,7 +1856,7 @@ async function submitAdd() {
       // Open the new row's files as soon as it (or, for a magnet, the
       // download its metadata turns into) shows up.
       for (const gid of added?.gids || []) S.openWhenListed.add(gid);
-      toast(file ? 'Added paused. Choose its files, then resume.'
+      toast(file ? 'Added paused. Choose its files, then press Start download.'
         : 'Fetching the file list. The torrent will wait paused for your choice.', 'ok');
     } else {
       toast('Added', 'ok');
@@ -1990,6 +2039,7 @@ const SIMPLE_OPTIONS = [
   ['split', 'Parts per download', 'number', 'One file is fetched in this many pieces at once.'],
   ['max-overall-download-limit', 'Download speed limit', 'text', 'Across every download. Blank means no limit.'],
   ['max-overall-upload-limit', 'Upload speed limit', 'text', 'Torrents only. Blank means no limit.'],
+  ['slow-mode-limit', 'Slow mode speed', 'text', 'The cap Slow mode (in the header and the popup) puts on every download.'],
   ['download-only', 'Torrents: download only', 'bool', 'Never seed: at most 1 B/s up while downloading, and stop the moment it finishes.'],
   ['continue', 'Resume files from other programs', 'bool', 'Your downloads always resume. On, a file already in the folder with the same name is taken for a partial copy and written over; off, the new one gets a numbered name.'],
 ];
@@ -2008,6 +2058,8 @@ const OPTION_GROUPS = [
     ['max-overall-upload-limit', 'Upload limit, all downloads', 'text'],
     ['max-upload-limit', 'Upload limit, each download', 'text'],
     ['lowest-speed-limit', 'Give up below this speed', 'text'],
+    ['slow-mode', 'Slow mode', 'bool', 'Every download capped at the slow mode speed; off, the limits above apply again.'],
+    ['slow-mode-limit', 'Slow mode speed', 'text'],
   ]],
   ['Retries and timeouts', [
     ['max-tries', 'Attempts (0 = unlimited)', 'number'],
@@ -2209,8 +2261,8 @@ async function loadGlobalOptions() {
   }
   const note = $('#options-note');
   note.textContent = S.config?.config_path
-    ? `Changes apply to the running aria2c right away and are saved to ${S.config.config_path}.`
-    : 'Changes apply to the running aria2c right away.';
+    ? `Press Save to apply your changes to the running aria2c and keep them in ${S.config.config_path}.`
+    : 'Press Save to apply your changes to the running aria2c.';
 
   S.optInputs.clear();
 
@@ -2697,7 +2749,8 @@ function renderAfterAll() {
   const btn = $('#btn-after');
   btn.classList.toggle('is-active', Boolean(after.action));
   // "Downloads done" until one is chosen: a power icon there read as "quit".
-  btn.innerHTML = icon(after.action === 'suspend' ? 'bedtime' : after.action === 'shutdown' ? 'power' : 'downloadDone');
+  btn.innerHTML = `${icon(after.action === 'suspend' ? 'bedtime' : after.action === 'shutdown' ? 'power' : 'downloadDone')}<span>${
+    after.action ? `Then ${AFTER_WORDS[after.action][0].toLowerCase()}` : 'When done'}</span>`;
   btn.title = after.action ? `When downloads finish: ${AFTER_WORDS[after.action][0].toLowerCase()}` : 'When downloads finish…';
   const banner = $('#after-banner');
   banner.hidden = !after.deadline;
@@ -2713,24 +2766,49 @@ function renderSession() {
   const session = S.state?.session || {};
   const btn = $('#btn-session');
   btn.classList.toggle('is-active', Boolean(session.paused));
-  btn.innerHTML = icon(session.paused ? 'playcircle' : 'pausecircle');
-  const label = session.paused ? 'Resume the session' : 'Pause the session: halt every transfer, keep each download as it is';
-  btn.title = label;
-  btn.setAttribute('aria-label', session.paused ? 'Resume the session' : 'Pause the session');
+  // Pause all changes each download; Halt only stops the traffic.
+  btn.innerHTML = `${icon(session.paused ? 'playcircle' : 'pausecircle')}<span>${session.paused ? 'Halted' : 'Halt'}</span>`;
+  btn.title = session.paused
+    ? 'Click to resume transfers: everything carries on from where it stopped'
+    : 'Halt transfers: everything stops for now, each download kept as it is. Pause all pauses each one instead';
+  btn.setAttribute('aria-label', session.paused ? 'Resume transfers' : 'Halt transfers');
+  btn.setAttribute('aria-pressed', String(Boolean(session.paused)));
   btn.disabled = !(S.state?.aria2 || {}).running;
   $('#session-banner').hidden = !session.paused;
   if (session.paused) {
     const n = session.held || 0;
     const since = session.since ? ` since ${new Date(session.since * 1000).toLocaleTimeString()}` : '';
     $('#session-why').textContent = `${n} download${n === 1 ? '' : 's'} halted where ${n === 1 ? 'it is' : 'they are'}${since}; `
-      + 'anything added waits for the session.';
+      + 'anything added waits until transfers resume.';
   }
+}
+
+//: Slow mode (the manager's slowmode.py): one cap on every download.
+function renderSlow() {
+  const slow = S.state?.slowMode;
+  const btn = $('#btn-slow');
+  btn.hidden = !slow;
+  if (!slow) return;
+  const speed = fmtSpeed(parseSize(slow.limit) || 0);
+  btn.classList.toggle('is-active', Boolean(slow.enabled));
+  btn.setAttribute('aria-pressed', String(Boolean(slow.enabled)));
+  btn.innerHTML = `${icon('speed')}<span>${slow.enabled ? `Slow · ${speed}` : 'Slow'}</span>`;
+  btn.title = slow.enabled
+    ? `Slow mode is on: every download capped at ${speed}. Click for full speed`
+    : `Slow mode: cap every download at ${speed} (set in Settings)`;
+  btn.disabled = !(S.state?.aria2 || {}).running;
+}
+
+function toggleSlow() {
+  const on = !S.state?.slowMode?.enabled;
+  post('/api/global/options', { options: { 'slow-mode': String(on) } },
+    on ? 'Slow mode on' : 'Slow mode off: normal speed');
 }
 
 function toggleSession() {
   const paused = Boolean(S.state?.session?.paused);
   post(paused ? '/api/session/resume' : '/api/session/pause', null,
-    paused ? 'Session resumed' : 'Session paused: transfers halted, downloads kept as they are');
+    paused ? 'Transfers resumed' : 'Transfers halted: each download kept as it is');
 }
 
 const KIND_WORDS = { all: 'everything', torrent: 'all torrents', direct: 'all direct downloads' };
@@ -4205,6 +4283,18 @@ function init() {
   $('#btn-add').addEventListener('click', openAdd);
   $('#add-cancel').addEventListener('click', () => $('#add-dialog').close());
   $('#add-uris').addEventListener('input', () => { renderAddFolders(); probeAddLinks(); });
+  // A .torrent that holds several files: "Choose torrent files first" is
+  // ticked for it, unless it was set by hand in this dialog.
+  $('#add-pick-files').addEventListener('change', () => { S.addPickTouched = true; });
+  $('#add-file').addEventListener('change', async () => {
+    const file = $('#add-file').files[0];
+    if (!file || S.addPickTouched || !/\.torrent$/i.test(file.name)) return;
+    try {
+      // Bencoded: a multi-file torrent's info has a "files" list.
+      const text = new TextDecoder('latin1').decode(await file.arrayBuffer());
+      $('#add-pick-files').checked = /5:filesl/.test(text);
+    } catch { /* unreadable: leave the switch as it is */ }
+  });
   $('#add-submit').addEventListener('click', submitAdd);
   $('#add-dialog').addEventListener('keydown', (e) => {
     if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) submitAdd();
@@ -4228,6 +4318,8 @@ function init() {
     ]);
   });
   $('#btn-session').addEventListener('click', toggleSession);
+  $('#btn-slow').addEventListener('click', toggleSlow);
+  document.addEventListener('keydown', deleteKey);
   $('#session-resume').addEventListener('click', toggleSession);
   $('#btn-after').addEventListener('click', () => {
     const r = $('#btn-after').getBoundingClientRect();

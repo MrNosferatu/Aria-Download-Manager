@@ -119,6 +119,9 @@ class Aria2Supervisor:
             # Download-only torrents: hold uploads at the floor from the start.
             from .seeding import UPLOAD_FLOOR
             options = {**options, "max-overall-upload-limit": UPLOAD_FLOOR}
+        from . import slowmode
+        if slowmode.enabled(self.cfg):
+            options = {**options, "max-overall-download-limit": slowmode.limit(self.cfg)}
         for key, value in options.items():
             if isinstance(value, (list, tuple)):
                 argv.extend(f"--{key}={item}" for item in value)

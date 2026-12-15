@@ -130,7 +130,7 @@ class Session:
                 self.held[gid] = row["status"]
                 count += 1
         self._save()
-        self.on_event("info", f"Session paused: {count} download(s) halted where they are")
+        self.on_event("info", f"Transfers halted: {count} download(s) held where they are")
         return count
 
     async def resume(self) -> int:
@@ -146,7 +146,7 @@ class Session:
                 else:
                     await self.rpc.call("aria2.unpause", gid)
                 started += 1
-        self.on_event("info", f"Session resumed: {started} download(s) carry on")
+        self.on_event("info", f"Transfers resumed: {started} download(s) carry on")
         return started
 
     async def _halt(self, gid: str) -> bool:

@@ -86,6 +86,7 @@
 /* Capture off does not make the numbers any less real, and Add still works;
    only the per-site exception loses its meaning, so only that goes quiet. */
 .popup.off .setting.sub { opacity: .45; pointer-events: none; }
+.popup .slowrow { padding: 6px 0; min-height: 0; }
 
 /* -------------------------------------------------------------- options */
 .options {

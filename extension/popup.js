@@ -57,7 +57,7 @@ function showTrouble(kind, reason) {
   lastState = null;
   $('headline').textContent = kind === 'aria2' ? 'Downloads on hold' : 'Not connected';
   $('subline').textContent = '';
-  for (const id of ['overall', 'list']) $(id).hidden = true;
+  for (const id of ['overall', 'list', 'slow-row']) $(id).hidden = true;
   $('bulk').hidden = kind !== 'aria2';
   $('trouble').hidden = false;
   $('trouble').dataset.kind = kind;
@@ -110,11 +110,12 @@ function render(state) {
     return;
   }
   $('trouble').hidden = true;
+  paintSlow(state);
 
   const totals = activeTotals(state);
   const session = state.session || {};
   if (session.paused) {
-    $('headline').textContent = 'Session paused';
+    $('headline').textContent = 'Transfers halted';
     const n = session.held || 0;
     $('subline').textContent = `${n} download${n === 1 ? '' : 's'} halted where ${n === 1 ? 'it is' : 'they are'}`;
   } else if (active > 0) {
@@ -307,12 +308,30 @@ function paintBulk(counts) {
   sessionBtn.disabled = !usable;
   sessionBtn.classList.toggle('is-active', !!session.paused);
   // Narrow column: the label stays short; the tint and the icon say which way.
-  sessionBtn.querySelector('span').textContent = 'Session';
+  // Pause all changes each download; Halt only stops the traffic.
+  sessionBtn.querySelector('span').textContent = session.paused ? 'Halted' : 'Halt';
   sessionBtn.querySelector('path').setAttribute('d', session.paused ? SESSION_ICON.resume : SESSION_ICON.pause);
-  sessionBtn.setAttribute('aria-label', session.paused ? 'Resume the session' : 'Pause the session');
+  sessionBtn.setAttribute('aria-label', session.paused ? 'Resume transfers' : 'Halt transfers');
+  sessionBtn.setAttribute('aria-pressed', String(!!session.paused));
   sessionBtn.title = session.paused
-    ? 'Carry on from where the session was paused'
-    : 'Halt every transfer, keeping each download as it is';
+    ? 'Click to resume transfers: everything carries on from where it stopped'
+    : 'Halt transfers: everything stops for now, each download kept as it is. Pause instead pauses each one';
+}
+
+/* ----------------------------------------------------------- slow mode */
+//: "1M" / "300K" / "1048576" -> bytes, as the manager page reads speeds.
+function speedBytes(value) {
+  const m = String(value || '').trim().match(/^([\d.]+)\s*([kmg])?/i);
+  if (!m) return 0;
+  return Math.round(parseFloat(m[1]) * ({ k: 1024, m: 1024 ** 2, g: 1024 ** 3 }[(m[2] || '').toLowerCase()] || 1));
+}
+
+function paintSlow(state) {
+  const slow = state.slowMode;
+  $('slow-row').hidden = !slow;
+  if (!slow) return;
+  $('slow').checked = !!slow.enabled;
+  $('slow-hint').textContent = `${slow.enabled ? 'On: every download' : 'Caps every download'} at ${humanSpeed(speedBytes(slow.limit))}`;
 }
 
 /* ------------------------------------------------------------ add hint */
@@ -508,6 +527,11 @@ async function init() {
     clearArmed = 0;
     flashHint('');
     act('POST', '/api/global/purge');
+  });
+  $('slow').addEventListener('change', async (event) => {
+    const on = event.target.checked;
+    const ok = await act('POST', '/api/global/options', { options: { 'slow-mode': String(on) } });
+    if (!ok) event.target.checked = !on;
   });
   $('open-ui').addEventListener('click', () => openManager());
   $('options').addEventListener('click', () => api.runtime.openOptionsPage());

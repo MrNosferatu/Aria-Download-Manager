@@ -350,6 +350,20 @@ async def test_e2e(tmp_dir: Path) -> None:
             check("global download limit mirrored", prefs.get("dl_limit") == 2 * 1024 ** 2,
                   str(prefs.get("dl_limit")))
 
+            # ---- slow mode caps qBittorrent too, and gives the limit back ----------
+            await call("POST", "/api/global/options", {"options": {"slow-mode": "true", "slow-mode-limit": "512K"}})
+            prefs = await app.state.qb.client.preferences()
+            check("slow mode caps qBittorrent's download", prefs.get("dl_limit") == 512 * 1024,
+                  str(prefs.get("dl_limit")))
+            await call("POST", "/api/global/options", {"options": {"max-overall-download-limit": "3M"}})
+            prefs = await app.state.qb.client.preferences()
+            check("a normal-limit edit while slow leaves qBittorrent slow", prefs.get("dl_limit") == 512 * 1024,
+                  str(prefs.get("dl_limit")))
+            await call("POST", "/api/global/options", {"options": {"slow-mode": "false"}})
+            prefs = await app.state.qb.client.preferences()
+            check("slow mode off: qBittorrent back on the normal limit", prefs.get("dl_limit") == 3 * 1024 ** 2,
+                  str(prefs.get("dl_limit")))
+
             # ---- qBittorrent's own queue limits -------------------------------------
             prefs = await app.state.qb.client.preferences()
             check("queue limits applied at start (defaults 3/3/5, stalled ones count)",

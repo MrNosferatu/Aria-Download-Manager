@@ -123,6 +123,14 @@ history:
   max_entries: 2000
 
 # ---------------------------------------------------------------------------
+# Slow mode: one switch (popup, widget menu) that caps every download, aria2
+# and qBittorrent alike, at download_limit (like 500K or 2M). Off, the normal
+# max-overall-download-limit above applies again.
+slow_mode:
+  enabled: false
+  download_limit: 1M
+
+# ---------------------------------------------------------------------------
 # Torrents. download_only: never seed. Also switchable in Settings, and per
 # torrent in its detail panel.
 #   with aria2c:      new torrents get seed-time=0, aria2's overall upload is
