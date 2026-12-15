@@ -31,7 +31,11 @@ func (f *fakeFinisher) Run(_ context.Context, dl map[string]any, command string)
 	return "done", nil
 }
 
-func (f *fakeFinisher) list() []string { f.mu.Lock(); defer f.mu.Unlock(); return slices.Clone(f.calls) }
+func (f *fakeFinisher) list() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.calls)
+}
 
 func frow(gid, name, status string, kw ...any) map[string]any {
 	progress := 10.0

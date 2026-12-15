@@ -200,7 +200,9 @@ func TestRemote(t *testing.T) {
 	st, body = call("POST", "/api/remote/settings", map[string]any{"send_to": device()["id"]})
 	c.Check("send_to is saved", st == 200 && body["send_to"] == device()["id"], body)
 	magnet2 := "magnet:?xt=urn:btih:" + strings.Repeat("cd", 20) + "&dn=Clip"
-	agent.Do(func() { agent.Torrents[magnet2] = []fakeagent.File{{Path: "Clip.mkv", Data: []byte(strings.Repeat("clip", 1000))}} })
+	agent.Do(func() {
+		agent.Torrents[magnet2] = []fakeagent.File{{Path: "Clip.mkv", Data: []byte(strings.Repeat("clip", 1000))}}
+	})
 	st, body = call("POST", "/api/intake/add", map[string]any{"url": magnet2, "dir": "/home/you/Downloads",
 		"cookie": "", "referer": "https://site/", "source": "site"})
 	c.Check("a captured magnet goes to the phone by itself", st == 200 && strings.HasPrefix(gidOf(body), "rm-"), body)

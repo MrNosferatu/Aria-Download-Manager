@@ -11,7 +11,10 @@ func TestPlan(t *testing.T) {
 		files = append(files, map[string]any{"index": i, "length": "10", "completedLength": "0"})
 	}
 	levels := map[string]any{"1": int64(1), "2": int64(3), "3": int64(0), "4": int64(2)}
-	is := func(want []int64, wait bool) bool { got, w := Plan(files, levels); return slices.Equal(got, want) && w == wait }
+	is := func(want []int64, wait bool) bool {
+		got, w := Plan(files, levels)
+		return slices.Equal(got, want) && w == wait
+	}
 	if !is([]int64{2}, true) {
 		t.Error("only the top tier is selected first")
 	}

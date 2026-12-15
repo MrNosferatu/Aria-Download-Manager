@@ -68,7 +68,9 @@ func TestSupervisorArgv(t *testing.T) {
 	argv, _ = sup.BuildArgv()
 	check(t, "input-file added once a session exists",
 		slices.ContainsFunc(argv, func(a string) bool { return strings.HasPrefix(a, "--input-file=") }))
-	cfg.Update(func(data, _ map[string]any) { config.Section(data, "aria2")["binary"] = "definitely-not-a-real-binary-xyz" })
+	cfg.Update(func(data, _ map[string]any) {
+		config.Section(data, "aria2")["binary"] = "definitely-not-a-real-binary-xyz"
+	})
 	_, err = sup.BuildArgv()
 	check(t, "missing binary raises a helpful error", err != nil && strings.Contains(err.Error(), "not found in PATH"), err)
 }

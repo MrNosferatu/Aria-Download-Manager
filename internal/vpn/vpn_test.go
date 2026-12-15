@@ -25,7 +25,6 @@ AllowedIPs = 0.0.0.0/0
 Endpoint = 203.0.113.7:51820
 `
 
-
 func newCfg(t *testing.T, yaml string) *config.Config {
 	t.Helper()
 	dir := t.TempDir()

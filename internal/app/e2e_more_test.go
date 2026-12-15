@@ -464,7 +464,7 @@ func TestOrphanHandling(t *testing.T) {
 		},
 		"torrent":       map[string]any{"engine": "aria2"},
 		"rules_enabled": false, "rules": []any{},
-		"history":       map[string]any{"enabled": false},
+		"history": map[string]any{"enabled": false},
 	})
 	client := &testkit.Client{Path: sock}
 	info := func() map[string]any { return aria2Info(client) }
