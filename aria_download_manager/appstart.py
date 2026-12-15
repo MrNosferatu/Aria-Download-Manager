@@ -6,7 +6,8 @@ writes its menu entry and the XDG autostart entry, which every desktop reads
 (GNOME, KDE, Xfce, Cinnamon, MATE, LXQt, and niri, Hyprland, Sway with an
 autostart runner).
 
-"Start at login" is that autostart entry. Off, the entry stays with
+"Start in the tray at login" is that autostart entry: the launcher's
+--at-login starts the app with its tray icon and the window closed. Off, the entry stays with
 ``Hidden=true``, as the XDG spec has it, so a reinstall sees the choice and
 keeps it. The manager itself also starts at login through its systemd user
 service where there is one; the launcher starts it otherwise.
@@ -71,7 +72,7 @@ def _entry(at_login: bool, hidden: bool = False) -> str:
 
 
 def enabled() -> bool:
-    """Is the window set to open at login?"""
+    """Is the app set to start (in the tray) at login?"""
     path = autostart_file()
     try:
         text = path.read_text(encoding="utf-8")

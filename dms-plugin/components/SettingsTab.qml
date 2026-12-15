@@ -55,7 +55,7 @@ Item {
         ["max-overall-upload-limit", "Upload speed limit", "text", "Torrents only. Blank means no limit"],
         ["slow-mode-limit", "Slow mode speed", "text", "The cap Slow mode (in the menu) puts on every download"],
         ["download-only", "Torrents: download only", "bool", "Never seed: at most 1 B/s up while downloading, and stop the moment it finishes"],
-        ["app-autostart", "Open the manager window at login", "bool", "The window as a desktop app (needs Quickshell). It starts the manager too if it is not running"],
+        ["app-autostart", "Start in the tray at login", "bool", "The manager, with its icon in the system tray; click it for this window. Needs Quickshell (GNOME: the AppIndicator extension). Not on DankMaterialShell, where the bar has it"],
         ["continue", "Resume files from other programs", "bool", "Your downloads always resume. On, a file already in the folder with the same name is taken for a partial copy and written over; off, the new one gets a numbered name"]
     ]
 
@@ -83,7 +83,7 @@ Item {
         },
         {
             "title": "App",
-            "options": [["app-autostart", "Open the manager window at login", "bool"]]
+            "options": [["app-autostart", "Start in the tray at login", "bool"]]
         }
     ]
 

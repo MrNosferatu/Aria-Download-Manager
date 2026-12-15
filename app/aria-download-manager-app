@@ -5,8 +5,8 @@
 #
 #   aria-download-manager-app             start the manager if it is not running,
 #                                         then open the window (or bring it forward)
-#   aria-download-manager-app --at-login  what the login entry runs: the same, and
-#                                         quiet if Quickshell is missing
+#   aria-download-manager-app --at-login  what the login entry runs: the manager,
+#                                         and the app in the tray, window closed
 #   aria-download-manager-app --quit      close the window
 #   aria-download-manager-app --manager-only  start the manager if needed, no window
 #
@@ -77,9 +77,12 @@ fi
 
 # ---- DankMaterialShell: the bar already has the window, so open that one -------
 # Only when DMS is running with the widget on its bar; otherwise the app below.
-if have dms; then
-  reply=$(timeout 3 dms ipc call ariaDownloadManager showWindow 2>/dev/null)
-  [[ "$reply" == *"shown window"* ]] && exit 0
+dms_call() { have dms && timeout 3 dms ipc call ariaDownloadManager "$1" 2>/dev/null; }
+if ((AT_LOGIN)); then
+  # The bar is its tray icon there.
+  [[ "$(dms_call barHosted)" == *yes* ]] && exit 0
+elif [[ "$(dms_call showWindow)" == *"shown window"* ]]; then
+  exit 0
 fi
 
 # ---- the window ---------------------------------------------------------------
@@ -89,8 +92,14 @@ if [[ -z "$QS" ]]; then
   exit 1
 fi
 
+# At login: in the tray, window closed (and nothing more if it already runs).
+if ((AT_LOGIN)); then
+  "$QS" ipc -p "$APP" show >/dev/null 2>&1 && exit 0
+  ARIA_APP_HIDDEN=1 exec "$QS" -p "$APP" --no-duplicate
+fi
+
 # One window: a second launch brings the first forward.
-if "$QS" ipc -p "$APP" call aria show >/dev/null 2>&1; then
+if "$QS" ipc -p "$APP" call aria open >/dev/null 2>&1; then
   exit 0
 fi
 exec "$QS" -p "$APP" --no-duplicate

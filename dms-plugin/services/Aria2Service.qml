@@ -1086,6 +1086,12 @@ Singleton {
             return "shown window"
         }
 
+        //: "yes" when a bar shows the widget: the app's launcher then adds no
+        //: tray icon at login.
+        function barHosted(): string {
+            return root.windowOwner ? "yes" : "no"
+        }
+
         function streamInfo(): string {
             const age = root.snapshot ? Math.round(Date.now() / 1000 - root.snapshot.ts) : -1
             return "viewer=" + root.viewerActive + " wantStream=" + root.wantStream

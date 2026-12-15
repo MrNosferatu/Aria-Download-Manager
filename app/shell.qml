@@ -13,8 +13,7 @@ import "./plugin/components"
 ShellRoot {
     id: shell
 
-    //: --hidden (at login with the window off) keeps the process for the
-    //: desktop notifications only; the launcher normally just opens it.
+    //: At login the launcher starts it in the tray, the window closed.
     readonly property bool startHidden: Quickshell.env("ARIA_APP_HIDDEN") === "1"
 
     Component.onCompleted: {
@@ -27,22 +26,32 @@ ShellRoot {
         id: win
 
         service: Aria2Service
-        // Closing the window ends the app; the manager keeps downloading.
+        // Closing the window leaves the tray icon; with no tray to come back
+        // to it ends the app. Either way the manager keeps downloading.
         onVisibleChanged: {
             ToastService.windowShown = visible
-            if (!visible)
+            if (!visible && !tray.available)
                 Qt.quit()
         }
 
         Toasts {}
     }
 
-    //: `quickshell ipc -p <app> call aria show` from a second launch: one
-    //: window, brought forward instead of a second copy.
+    Tray {
+        id: tray
+
+        service: Aria2Service
+        window: win
+        onQuitRequested: Qt.quit()
+    }
+
+    //: `quickshell ipc -p <app> call aria open` from a second launch: one
+    //: window, brought forward instead of a second copy. (Not "show": the
+    //: quickshell CLI reads `call aria show` as its own `ipc show`.)
     IpcHandler {
         target: "aria"
 
-        function show(): void {
+        function open(): void {
             win.show()
         }
 

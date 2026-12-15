@@ -7,13 +7,13 @@
 #   - a desktop entry that opens .torrent files and magnet links in the manager
 #   - the DankMaterialShell plugin, when DMS is installed
 #   - the manager window as a desktop app (needs Quickshell), in the app menu
-#     and opened at login (not on DMS, where the bar has it; Settings changes it)
+#     and in the system tray at login (not on DMS, where the bar has it; Settings changes it)
 # Safe to run again (after a git pull, or a move of the checkout).
 #
 #   ./install.sh               install, asking before anything that needs sudo
 #   ./install.sh -y            install, answering yes
 #   ./install.sh --dry-run     print what would be done, change nothing
-#   ./install.sh --no-autostart  do not open the window at login
+#   ./install.sh --no-autostart  no tray icon at login
 #   ./install.sh --uninstall   remove the service, bridge, file handler, plugin link, app entries
 #                              (downloads, history and settings are kept)
 set -euo pipefail
@@ -271,7 +271,7 @@ else
   fi
 fi
 app_args=(--install-app)
-# DMS users already have the manager on the bar: no window at login unless
+# DMS users already have the manager on the bar: no tray icon at login unless
 # they turn it on (Settings → App).
 if ((!AUTOSTART)) || [[ -L "$DMS_PLUGIN" ]]; then
   app_args+=(--no-autostart)

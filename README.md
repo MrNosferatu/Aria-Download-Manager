@@ -74,16 +74,27 @@ its icon font. Open *Aria Download Manager* from the app menu, or:
 
 ```sh
 app/aria-download-manager-app               # open it, or raise the open one
-app/aria-download-manager-app --quit        # close it (the manager keeps running)
+app/aria-download-manager-app --quit        # quit the app and its tray icon (the manager keeps running)
 app/aria-download-manager-app --manager-only  # start the manager if it is not running
 ```
 
 It starts the manager first if it is not running. With DankMaterialShell
 running and the widget on its bar, the menu entry and the launcher open the
-bar's own window instead: there is one window either way. **Settings → App → Open the
-manager window at login** (on by default; off where DankMaterialShell is
-installed, since the bar has it) decides whether it opens at login. Off, only
-the window stays closed: the manager still starts at login. It follows the
+bar's own window instead: there is one window either way.
+
+Elsewhere it puts an icon in the **system tray**, the bar widget's stand-in:
+its tooltip shows the speeds and how many are active, a green dot marks
+downloads that finished while the window was closed, a click opens or hides the
+window, a middle click halts or resumes transfers, and its menu has *Halt
+transfers*, *Slow mode* and *Quit*. Closing the window keeps it in the tray;
+*Quit* ends the app, not the downloads. KDE, Xfce, Cinnamon, MATE, LXQt and
+Waybar show tray icons; GNOME needs the
+[AppIndicator extension](https://extensions.gnome.org/extension/615/appindicator-support/).
+With no tray, closing the window quits the app.
+
+**Settings → App → Start in the tray at login** (on by default; off where
+DankMaterialShell is installed, since the bar has it) starts the app at login
+with only its tray icon. Off, the manager still starts at login. It follows the
 desktop's light or dark scheme; `"appTheme": "light"` or `"dark"` in
 `~/.config/aria-download-manager/app.json` fixes one.
 
