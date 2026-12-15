@@ -125,25 +125,34 @@ func (a *AfterAll) busy(snapshot map[string]any) bool {
 
 // Observe each snapshot.
 func (a *AfterAll) Observe(snapshot map[string]any) {
+	level, msg := a.observe(snapshot)
+	if msg != "" {
+		a.onEvent(level, msg, nil)
+	}
+}
+
+// observe does the work under the lock; the event to log goes out after.
+func (a *AfterAll) observe(snapshot map[string]any) (string, string) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.action == "" {
-		return
+		return "", ""
 	}
 	if a.busy(snapshot) {
 		if a.deadline != 0 {
 			a.stopLocked()
-			go a.onEvent("info", "A download started, so the countdown stopped. Waiting for it to finish.", nil)
+			return "info", "A download started, so the countdown stopped. Waiting for it to finish."
 		}
-		return
+		return "", ""
 	}
 	if a.deadline == 0 {
 		cd := a.countdown()
 		a.deadline = state.Now() + cd
-		go a.onEvent("warn", fmt.Sprintf("All downloads have finished. %s in %d s.", words[a.action], int(cd)), nil)
 		deadline := a.deadline
 		a.timer = time.AfterFunc(time.Duration(cd*float64(time.Second)), func() { a.fire(deadline) })
+		return "warn", fmt.Sprintf("All downloads have finished. %s in %d s.", words[a.action], int(cd))
 	}
+	return "", ""
 }
 
 func (a *AfterAll) stopLocked() {
