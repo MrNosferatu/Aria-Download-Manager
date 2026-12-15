@@ -249,6 +249,16 @@ DankPopout {
                                    "muted": true,
                                    "height": 36,
                                    "action": () => svc.restartAria2()
+                               },
+                               //: The manager and aria2c off (and the app's window, if open)
+                               //: until the next login or app launch.
+                               {
+                                   "icon": "logout",
+                                   "text": "Quit · stop downloads",
+                                   "danger": true,
+                                   "muted": true,
+                                   "height": 36,
+                                   "action": () => svc.exitAll()
                                }
                            ])
     }
@@ -532,12 +542,15 @@ DankPopout {
                         anchors.margins: 4
 
                         Repeater {
-                            model: menu.listed
+                            model: menu.listed.length
 
                             Item {
                                 id: dlRow
 
-                                required property var modelData
+                                required property int index
+                                //: By index, so a new array each tick updates this row instead of rebuilding it
+                                //: (which reset the cursor and hover under the pointer every second).
+                                readonly property var modelData: menu.listed[index] || ({})
 
                                 readonly property bool running: modelData.status === "active"
                                 readonly property real fraction: Math.max(0, Math.min(1, (modelData.progress || 0) / 100))
@@ -680,12 +693,15 @@ DankPopout {
                         opacity: menu.attention ? 0.5 : 1
 
                         Repeater {
-                            model: menu.bulk
+                            model: menu.bulk.length
 
                             Rectangle {
                                 id: bulkButton
 
-                                required property var modelData
+                                required property int index
+                                //: By index, so a new array each tick updates this row instead of rebuilding it
+                                //: (which reset the cursor and hover under the pointer every second).
+                                readonly property var modelData: menu.bulk[index] || ({})
 
                                 width: (parent.width - 12) / 3
                                 height: parent.height
@@ -741,10 +757,13 @@ DankPopout {
 
                 // ---- the rest -------------------------------------------------
                 Repeater {
-                    model: menu.entries
+                    model: menu.entries.length
 
                     QuickMenuRow {
-                        required property var modelData
+                        required property int index
+                        //: By index, so a new array each tick updates this row instead of rebuilding it
+                        //: (which reset the cursor and hover under the pointer every second).
+                        readonly property var modelData: menu.entries[index] || ({})
 
                         width: parent.width
                         entry: modelData

@@ -417,6 +417,16 @@ func (a *App) routesMeta(r *web.Router) {
 		}()
 		return map[string]any{"ok": true, "restarting": true}, nil
 	})
+	r.POST("/api/shutdown", func(ctx context.Context, req *web.Request) (any, error) {
+		// The full shutdown (aria2c and every other child stopped). A systemd
+		// service with Restart=always comes back: stop that through systemctl
+		// (app/aria-download-manager-app --exit does).
+		go func() {
+			time.Sleep(200 * time.Millisecond)
+			_ = syscall.Kill(syscall.Getpid(), syscall.SIGTERM)
+		}()
+		return map[string]any{"ok": true, "stopping": true}, nil
+	})
 	r.POST("/api/aria2/restart", func(ctx context.Context, req *web.Request) (any, error) {
 		if err := a.Supervisor.Restart(); err != nil {
 			return nil, err

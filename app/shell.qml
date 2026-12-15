@@ -62,5 +62,11 @@ ShellRoot {
         function quit(): void {
             Qt.quit()
         }
+
+        //: Everything off: this app, the manager and aria2c (the tray's
+        //: "Quit and stop downloads").
+        function exit(): void {
+            Aria2Service.exitAll()
+        }
     }
 }

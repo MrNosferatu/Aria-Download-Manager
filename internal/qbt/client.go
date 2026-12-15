@@ -764,7 +764,9 @@ func (c *Client) FilePriority(ctx context.Context, h string, ids []int64, prio i
 func (c *Client) ShareLimits(ctx context.Context, hashes []string, ratio float64, minutes, inactive int64) error {
 	return c.post(ctx, "torrents/setShareLimits", url.Values{"hashes": {strings.Join(hashes, "|")},
 		"ratioLimit": {pyx.FloatRepr(ratio)}, "seedingTimeLimit": {strconv.FormatInt(minutes, 10)},
-		"inactiveSeedingTimeLimit": {strconv.FormatInt(inactive, 10)}, "shareLimitAction": {"Default"}})
+		"inactiveSeedingTimeLimit": {strconv.FormatInt(inactive, 10)}, "shareLimitAction": {"Default"},
+		// Required since WebAPI 2.15.3 (shareLimitAction since 2.12.0); older ones ignore both.
+		"shareLimitsMode": {"Default"}})
 }
 
 // UploadLimit per torrent.

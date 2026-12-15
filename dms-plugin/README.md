@@ -55,8 +55,7 @@ The icon says what is happening; words appear only when something needs them.
 
 The ring is the running downloads' completed bytes over their total; it stays
 off while any of them has no size yet (a magnet still fetching its file list).
-The speed label reserves the width of its widest form, so the bar does not
-shift every second. *Count* mode shows running, then waiting (`2 +3`). On a
+The pill is as wide as its text. *Count* mode shows running, then waiting (`2 +3`). On a
 vertical bar the speed is split onto two lines, and idle shows nothing.
 
 **Hover** the icon for a moment and a card says how it is going without a

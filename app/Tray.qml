@@ -78,8 +78,15 @@ Platform.SystemTrayIcon {
         Platform.MenuSeparator {}
 
         Platform.MenuItem {
-            text: "Quit (downloads keep going)"
+            text: "Close the app (downloads keep going)"
             onTriggered: tray.quitRequested()
+        }
+
+        //: Everything off: this app, the manager and aria2c, until the next
+        //: login or launch. Downloads pick up where they were then.
+        Platform.MenuItem {
+            text: "Quit and stop downloads"
+            onTriggered: tray.service.exitAll()
         }
     }
 }

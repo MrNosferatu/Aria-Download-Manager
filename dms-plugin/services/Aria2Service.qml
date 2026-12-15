@@ -876,6 +876,15 @@ Singleton {
     property string restarting: ""
     property int _restartPid: 0
 
+    //: Quit everything: the app's window and tray, and the manager with aria2c
+    //: (stopped as the service, so systemd does not bring it back). The app's
+    //: launcher does it, found from this plugin's real folder: the plugin is
+    //: a link into the checkout (DMS) or app/plugin (the app).
+    function exitAll() {
+        const pluginDir = decodeURIComponent(Qt.resolvedUrl("..").toString().replace(/^file:\/\//, ""))
+        Quickshell.execDetached(["sh", "-c", 'exec "$(dirname "$(readlink -f "$0")")/app/aria-download-manager-app" --exit', pluginDir])
+    }
+
     //: Exit and let systemd bring the manager back, rereading config.yaml.
     function restartManager() {
         root.restarting = "manager"

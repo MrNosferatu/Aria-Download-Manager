@@ -61,6 +61,9 @@ func run(argv []string) int {
 	if len(argv) > 0 && argv[0] == "ping" {
 		return ping()
 	}
+	if len(argv) > 0 && argv[0] == "shutdown" {
+		return shutdown()
+	}
 	if err := fs.Parse(argv); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return 0

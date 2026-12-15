@@ -99,10 +99,6 @@ PluginComponent {
     readonly property string pillExtra: pillMode === "count" && busy && svc.waitingCount > 0
                                         ? "+" + svc.waitingCount : ""
 
-    //: Speed changes every tick; reserving the widest it can get keeps the
-    //: pill from shoving its neighbours along the bar each second.
-    readonly property bool steadyLabel: busy && pillMode === "speed"
-
     popoutWidth: parseInt(pluginData.popoutWidth || "640") || 640
 
     // ---- hide when idle --------------------------------------------------
@@ -428,18 +424,9 @@ PluginComponent {
                 anchors.verticalCenter: parent.verticalCenter
                 text: root.pillText
                 visible: text.length > 0
-                width: root.steadyLabel ? Math.max(implicitWidth, widest.width) : implicitWidth
                 font.pixelSize: Theme.fontSizeSmall
                 font.weight: Font.Medium
                 color: root.barColor
-
-                TextMetrics {
-                    id: widest
-
-                    font: pillLabel.font
-                    // Fmt.speed never gets wider than four digits and a binary unit.
-                    text: "0000 KiB/s"
-                }
             }
 
             StyledText {

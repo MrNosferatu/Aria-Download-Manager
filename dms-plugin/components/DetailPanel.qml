@@ -516,12 +516,15 @@ Column {
             spacing: 2
 
             Repeater {
-                model: detail.tabs
+                model: detail.tabs.length
 
                 Item {
                     id: tabItem
 
-                    required property var modelData
+                    required property int index
+                    //: By index, so a new array each tick updates this row instead of rebuilding it
+                    //: (which reset the cursor and hover under the pointer every second).
+                    readonly property var modelData: detail.tabs[index] || ({})
 
                     readonly property bool selected: detail.current === modelData.key
 
@@ -1452,12 +1455,15 @@ Column {
             }
 
             Repeater {
-                model: actionsBlock.lines
+                model: actionsBlock.lines.length
 
                 Item {
                     id: actionLine
 
-                    required property var modelData
+                    required property int index
+                    //: By index, so a new array each tick updates this row instead of rebuilding it
+                    //: (which reset the cursor and hover under the pointer every second).
+                    readonly property var modelData: actionsBlock.lines[index] || ({})
 
                     width: actionsColumn.width
                     height: 18
