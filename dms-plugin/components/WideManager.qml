@@ -736,7 +736,7 @@ Item {
         StyledText {
             width: parent.width
             horizontalAlignment: Text.AlignHCenter
-            text: manager.service && manager.service.restarting === "manager" ? "Restarting the manager…" : "The manager isn't running"
+            text: !manager.service ? "The manager isn't running" : manager.service.restarting === "manager" ? "Restarting the manager…" : manager.service.restarting === "start" ? "Starting the manager…" : "The manager isn't running"
             font.pixelSize: Theme.fontSizeLarge
             font.weight: Font.DemiBold
             color: Theme.surfaceText
@@ -760,7 +760,15 @@ Item {
 
             PillButton {
                 kind: "filled"
-                text: "Retry now"
+                readonly property bool starting: manager.service && manager.service.restarting === "start"
+                text: starting ? "Starting…" : "Start the manager"
+                enabled: !starting
+                onClicked: manager.service.startManager()
+            }
+
+            PillButton {
+                kind: "outlined"
+                text: "Retry"
                 onClicked: {
                     manager.service.restart()
                     manager.service.refreshSnapshot()

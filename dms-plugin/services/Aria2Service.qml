@@ -268,7 +268,7 @@ Singleton {
         const next = speedHistory.concat([downloadSpeed])
         speedHistory = next.length > 60 ? next.slice(next.length - 60) : next
         // A restart is over once a snapshot shows it done (see restarting).
-        if (root.restarting === "manager" && root.connected)
+        if ((root.restarting === "manager" || root.restarting === "start") && root.connected)
             root.restarting = ""
         else if (root.restarting === "aria2c" && root.aria2Running && (root.aria2.pid || 0) !== root._restartPid)
             root.restarting = ""
@@ -885,6 +885,16 @@ Singleton {
         Quickshell.execDetached(["sh", "-c", 'exec "$(dirname "$(readlink -f "$0")")/app/aria-download-manager-app" --exit', pluginDir])
     }
 
+    //: Start a manager that is not running: its systemd user service when
+    //: installed, otherwise from the checkout (the launcher's --manager-only).
+    //: No privileges needed; both run as this user.
+    function startManager() {
+        root.restarting = "start"
+        restartGiveUp.restart()
+        const pluginDir = decodeURIComponent(Qt.resolvedUrl("..").toString().replace(/^file:\/\//, ""))
+        Quickshell.execDetached(["sh", "-c", 'exec "$(dirname "$(readlink -f "$0")")/app/aria-download-manager-app" --manager-only', pluginDir])
+    }
+
     //: Exit and let systemd bring the manager back, rereading config.yaml.
     function restartManager() {
         root.restarting = "manager"
@@ -920,7 +930,11 @@ Singleton {
         id: restartGiveUp
 
         interval: 30000
-        onTriggered: root.restarting = ""
+        onTriggered: {
+            if (root.restarting === "start" && !root.connected)
+                root.showFailure("The manager did not start", "Its log: ~/.local/state/aria-download-manager/manager.log, or journalctl --user -u aria-download-manager")
+            root.restarting = ""
+        }
     }
 
     Timer {

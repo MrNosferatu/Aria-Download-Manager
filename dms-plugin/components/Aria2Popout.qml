@@ -783,7 +783,7 @@ PopoutComponent {
                 horizontalAlignment: Text.AlignHCenter
                 wrapMode: Text.WordWrap
                 textFormat: Text.RichText
-                text: "Start it with <span style=\"font-family:monospace\">./run.sh</span> or <span style=\"font-family:monospace\">systemctl --user start aria-download-manager</span>."
+                text: "Or start it yourself: <span style=\"font-family:monospace\">./run.sh</span> or <span style=\"font-family:monospace\">systemctl --user start aria-download-manager</span>."
                 font.pixelSize: Theme.fontSizeSmall
                 color: Theme.surfaceText
             }
@@ -795,7 +795,15 @@ PopoutComponent {
 
                 PillButton {
                     kind: "filled"
-                    text: "Retry now"
+                    readonly property bool starting: popout.service && popout.service.restarting === "start"
+                    text: starting ? "Starting…" : "Start the manager"
+                    enabled: !starting
+                    onClicked: popout.service.startManager()
+                }
+
+                PillButton {
+                    kind: "outlined"
+                    text: "Retry"
                     onClicked: {
                         popout.service.restart()
                         popout.service.refreshSnapshot()
