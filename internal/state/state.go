@@ -765,6 +765,14 @@ func (p *Poller) PollOnce(ctx context.Context) (map[string]any, error) {
 		}
 		return n
 	}
+	// Seeding torrents read as active; the front-ends keep them out of
+	// "N downloading" and the overall progress.
+	seeding := 0
+	for _, d := range downloads {
+		if d["status"] == "active" && pyx.Truthy(d["seeder"]) {
+			seeding++
+		}
+	}
 	othersStopped := 0
 	for _, d := range downloads {
 		if engineOf(d) != "aria2" && (d["status"] == "complete" || d["status"] == "error") {
@@ -773,6 +781,7 @@ func (p *Poller) PollOnce(ctx context.Context) (map[string]any, error) {
 	}
 	counts := map[string]any{
 		"active":   rowsIn("active"),
+		"seeding":  seeding,
 		"waiting":  rowsIn("waiting"),
 		"paused":   rowsIn("paused"),
 		"stopped":  len(stopped) + othersStopped,

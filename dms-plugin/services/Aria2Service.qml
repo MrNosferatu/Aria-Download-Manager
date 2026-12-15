@@ -142,6 +142,18 @@ Singleton {
     readonly property int downloadSpeed: globalStat.downloadSpeed || 0
     readonly property int uploadSpeed: globalStat.uploadSpeed || 0
     readonly property int activeCount: counts.active || 0
+    //: Active but finished: torrents seeding. Not "downloading".
+    readonly property int seedingCount: counts.seeding || 0
+    readonly property int downloadingCount: Math.max(0, activeCount - seedingCount)
+    //: "2 downloading", "1 downloading, 1 seeding", "1 seeding".
+    readonly property string runningLabel: {
+        const parts = []
+        if (downloadingCount > 0)
+            parts.push(downloadingCount + " downloading")
+        if (seedingCount > 0)
+            parts.push(seedingCount + " seeding")
+        return parts.join(", ")
+    }
     readonly property int waitingCount: (counts.waiting || 0) + (counts.paused || 0)
     readonly property int stoppedCount: counts.stopped || 0
     readonly property bool aria2Running: aria2.running === true
@@ -151,7 +163,8 @@ Singleton {
     readonly property int completeCount: counts.complete || 0
 
     //: The running downloads summed up, for the bar ring, the quick menu and
-    //: the stat strip. `progress` is -1 while any running download has no size
+    //: the stat strip; seeding torrents are done and left out. `progress` is
+    //: -1 while any running download has no size
     //: yet (a magnet still fetching its file list), so the ring can stay away
     //: rather than claim a fraction it does not know.
     readonly property var activeTotals: {
@@ -159,7 +172,7 @@ Singleton {
         let total = 0
         let unknown = false
         for (const d of downloads) {
-            if (d.status !== "active")
+            if (d.status !== "active" || d.seeder)
                 continue
             if (!d.total || d.isMetadata) {
                 unknown = true

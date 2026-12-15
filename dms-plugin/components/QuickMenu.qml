@@ -49,7 +49,7 @@ DankPopout {
         if (svc.sessionPaused)
             return "Transfers halted"
         if (menu.busy)
-            return svc.activeCount + " downloading"
+            return svc.runningLabel
         if (svc.pausedCount > 0 && svc.queuedCount > 0)
             return svc.pausedCount + " paused, " + svc.queuedCount + " waiting"
         if (svc.pausedCount > 0)

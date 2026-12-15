@@ -42,7 +42,7 @@ PanelWindow {
         if (down)
             return "aria2c stopped"
         if (busy)
-            return service.activeCount + " downloading"
+            return service.runningLabel
         if (service.pausedCount > 0 && service.queuedCount > 0)
             return service.pausedCount + " paused, " + service.queuedCount + " waiting"
         if (service.pausedCount > 0)
@@ -65,7 +65,8 @@ PanelWindow {
     }
 
     //: Up to two running downloads by name; the rest is the manager's job.
-    readonly property var names: busy ? service.downloads.filter(d => d.status === "active").slice(0, 2) : []
+    readonly property var names: busy ? service.downloads.filter(d => d.status === "active")
+                                                         .sort((a, b) => !!a.seeder - !!b.seeder).slice(0, 2) : []
 
     readonly property string detail: {
         if (!service || busy)
@@ -249,7 +250,7 @@ PanelWindow {
                         id: pctText
 
                         anchors.right: parent.right
-                        text: parent.modelData.isMetadata ? "…" : Math.floor(parent.modelData.progress || 0) + "%"
+                        text: parent.modelData.isMetadata ? "…" : parent.modelData.seeder ? "seeding" : Math.floor(parent.modelData.progress || 0) + "%"
                         font.pixelSize: Theme.fontSizeSmall
                         color: Theme.surfaceVariantText
                     }

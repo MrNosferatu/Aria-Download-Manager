@@ -309,7 +309,7 @@ PluginComponent {
             return "aria2c stopped"
         if (busy) {
             const progress = svc.activeTotals.progress
-            return svc.activeCount + " active · " + Fmt.speed(svc.downloadSpeed)
+            return svc.runningLabel + " · " + Fmt.speed(svc.downloadSpeed)
                     + (progress >= 0 ? " · " + Math.floor(progress * 100) + "%" : "")
         }
         if (held)

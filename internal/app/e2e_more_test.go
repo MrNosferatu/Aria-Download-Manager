@@ -322,6 +322,10 @@ func TestTorrentControls(t *testing.T) {
 		return s
 	}
 	c.Check("without download-only a finished torrent seeds", testkit.WaitFor(5*time.Second, seeding))
+	counts := func() map[string]any { return testkit.M(m.Snapshot()["counts"]) }
+	c.Check("the state counts it as seeding, not downloading", testkit.WaitFor(5*time.Second, func() bool {
+		return i64(counts()["seeding"]) == 1 && i64(counts()["active"]) == 1
+	}), counts())
 
 	st, _ := m.Client.Post("/api/global/options", map[string]any{"options": map[string]any{"download-only": "true"}})
 	c.Check("download-only is accepted as a global option", st == 200)

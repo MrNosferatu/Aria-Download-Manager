@@ -119,7 +119,9 @@ function render(state) {
     const n = session.held || 0;
     $('subline').textContent = `${n} download${n === 1 ? '' : 's'} halted where ${n === 1 ? 'it is' : 'they are'}`;
   } else if (active > 0) {
-    $('headline').textContent = `${active} downloading`;
+    const seeding = counts.seeding || 0;
+    $('headline').textContent = [active - seeding > 0 ? `${active - seeding} downloading` : '',
+      seeding ? `${seeding} seeding` : ''].filter(Boolean).join(', ');
     const eta = humanEta(totals.eta);
     $('subline').textContent = `${humanSpeed(speed)}${eta ? ` · ${eta} left` : ''}`;
   } else if (paused || queued) {

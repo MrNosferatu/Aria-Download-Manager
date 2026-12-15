@@ -30,7 +30,7 @@ function activeTotals(state) {
   let total = 0;
   let unknown = false;
   for (const d of (state && state.downloads) || []) {
-    if (d.status !== 'active') continue;
+    if (d.status !== 'active' || d.seeder) continue; // seeding: done, not downloading
     if (!d.total || d.isMetadata) { unknown = true; continue; }
     done += d.completed || 0;
     total += d.total;
