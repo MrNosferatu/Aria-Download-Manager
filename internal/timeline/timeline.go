@@ -23,10 +23,7 @@ const ForgetAfter = 7 * 86400
 
 func isFinal(s any) bool { return s == "complete" || s == "error" || s == "removed" }
 
-func allThere(row map[string]any) bool {
-	total := pyx.IntOr(row["total"], 0)
-	return total > 0 && pyx.IntOr(row["completed"], 0) >= total
-}
+func allThere(row *state.Row) bool { return row.Total > 0 && row.Completed >= row.Total }
 
 // Timeline is the record.
 type Timeline struct {
@@ -98,7 +95,7 @@ func (t *Timeline) Observe(snapshot map[string]any) {
 	defer t.mu.Unlock()
 	changed := false
 	for _, row := range state.Rows(snapshot) {
-		gid := pyx.S(row["gid"])
+		gid := row.GID
 		if gid == "" {
 			continue
 		}
@@ -108,14 +105,23 @@ func (t *Timeline) Observe(snapshot map[string]any) {
 			t.entries[gid] = e
 			changed = true
 		}
-		final := isFinal(row["status"])
+		final := isFinal(row.Status)
 		// An engine that keeps its own times (qBittorrent) is believed.
-		if pyx.Truthy(row["addedOn"]) && !same(e["added"], row["addedOn"]) {
-			e["added"] = row["addedOn"]
+		var addedOn, completedOn any
+		if q := row.QBit; q != nil {
+			if q.AddedOn != nil {
+				addedOn = *q.AddedOn
+			}
+			if q.CompletedOn != nil {
+				completedOn = *q.CompletedOn
+			}
+		}
+		if pyx.Truthy(addedOn) && !same(e["added"], addedOn) {
+			e["added"] = addedOn
 			changed = true
 		}
-		if final && pyx.Truthy(row["completedOn"]) && !same(e["finished"], row["completedOn"]) {
-			e["finished"] = row["completedOn"]
+		if final && pyx.Truthy(completedOn) && !same(e["finished"], completedOn) {
+			e["finished"] = completedOn
 			changed = true
 		} else if final && !pyx.Truthy(e["finished"]) {
 			e["finished"] = now
@@ -126,11 +132,10 @@ func (t *Timeline) Observe(snapshot map[string]any) {
 			changed = true
 		}
 		e["seen"] = now
-		row["addedAt"] = e["added"]
-		if final {
-			row["finishedAt"] = e["finished"]
-		} else {
-			row["finishedAt"] = nil
+		row.AddedAt = state.Ptr(pyx.FloatOr(e["added"], now))
+		row.FinishedAt = nil
+		if f, ok := pyx.Float(e["finished"]); final && ok {
+			row.FinishedAt = &f
 		}
 	}
 	stale := false

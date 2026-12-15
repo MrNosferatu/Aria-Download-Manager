@@ -261,15 +261,17 @@ func (h *History) Observe(snapshot map[string]any) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	for _, d := range state.Rows(snapshot) {
-		if pyx.Truthy(d["isMetadata"]) || d["engine"] == "remote" {
+		if d.IsMetadata || d.Engine == state.EngineRemote {
 			continue
 		}
-		k := or(d["path"], d["gid"])
-		if !pyx.Truthy(k) {
+		key := d.Path
+		if key == "" {
+			key = d.GID
+		}
+		if key == "" {
 			continue
 		}
-		key := pyx.Str(k)
-		if !isFinal(d["status"]) {
+		if !isFinal(d.Status) {
 			// Downloading this file again clears its tombstone.
 			if _, ok := h.dismissed[key]; ok {
 				delete(h.dismissed, key)
@@ -286,22 +288,29 @@ func (h *History) Observe(snapshot map[string]any) {
 			ex = map[string]any{}
 		}
 		now := state.Now()
+		var completedOn, addedAt any
+		if d.QBit != nil && d.QBit.CompletedOn != nil {
+			completedOn = *d.QBit.CompletedOn
+		}
+		if d.AddedAt != nil {
+			addedAt = *d.AddedAt
+		}
 		entry := map[string]any{
 			"key":         key,
-			"gid":         get(d, "gid", ""),
-			"name":        get(d, "name", ""),
-			"status":      get(d, "status", ""),
-			"total":       get(d, "total", int64(0)),
-			"completed":   get(d, "completed", int64(0)),
-			"dir":         get(d, "dir", ""),
-			"path":        get(d, "path", ""),
-			"url":         get(d, "firstUri", ""),
-			"isTorrent":   get(d, "isTorrent", false),
-			"infoHash":    get(d, "infoHash", ""),
-			"error":       or(d["errorMessage"], ""),
-			"finished_at": or(d["completedOn"], or(ex["finished_at"], now)),
+			"gid":         d.GID,
+			"name":        d.Name,
+			"status":      d.Status,
+			"total":       d.Total,
+			"completed":   d.Completed,
+			"dir":         d.Dir,
+			"path":        d.Path,
+			"url":         d.FirstURI,
+			"isTorrent":   d.IsTorrent,
+			"infoHash":    d.InfoHash,
+			"error":       or(d.Message(), ""),
+			"finished_at": or(completedOn, or(ex["finished_at"], now)),
 			"first_seen":  or(ex["first_seen"], now),
-			"added_at":    or(d["addedAt"], or(ex["added_at"], or(ex["first_seen"], now))),
+			"added_at":    or(addedAt, or(ex["added_at"], or(ex["first_seen"], now))),
 		}
 		for _, extra := range detailKeys {
 			if v, ok := ex[extra]; ok {

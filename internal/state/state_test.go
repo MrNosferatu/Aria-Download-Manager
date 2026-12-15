@@ -34,9 +34,12 @@ func TestIdleBackoff(t *testing.T) {
 func TestMeasuredSpeed(t *testing.T) {
 	p := &Poller{progress: map[string][]sample{}}
 	sampleAt := func(done int64, at float64) any {
-		row := map[string]any{"gid": "a", "completed": done}
+		row := &Row{GID: "a", Completed: done}
 		p.measureSpeed(row, at)
-		return row["measuredSpeed"]
+		if row.MeasuredSpeed == nil {
+			return nil
+		}
+		return *row.MeasuredSpeed
 	}
 	check(t, "no measurement on the first sighting", sampleAt(1_000_000, 100.0) == nil)
 	check(t, "no measurement until the window is wide enough", sampleAt(1_500_000, 100.5) == nil)
@@ -61,13 +64,13 @@ func TestMeasuredSpeed(t *testing.T) {
 
 func TestShownSpeed(t *testing.T) {
 	check(t, "aria2's figure when the measured one agrees",
-		ShownSpeed(map[string]any{"downloadSpeed": int64(300000), "measuredSpeed": int64(290000)}) == 300000)
+		ShownSpeed(FromMap(map[string]any{"downloadSpeed": int64(300000), "measuredSpeed": int64(290000)})) == 300000)
 	check(t, "the measured one when aria2's average lags a stall",
-		ShownSpeed(map[string]any{"downloadSpeed": int64(300000), "measuredSpeed": int64(0)}) == 0)
+		ShownSpeed(FromMap(map[string]any{"downloadSpeed": int64(300000), "measuredSpeed": int64(0)})) == 0)
 	check(t, "qBittorrent's own figure, nothing measured against it",
-		ShownSpeed(map[string]any{"engine": "qbittorrent", "downloadSpeed": int64(293000), "measuredSpeed": int64(0)}) == 293000)
+		ShownSpeed(FromMap(map[string]any{"engine": "qbittorrent", "downloadSpeed": int64(293000), "measuredSpeed": int64(0)})) == 293000)
 	check(t, "aria2's figure before anything is measured",
-		ShownSpeed(map[string]any{"downloadSpeed": int64(1000), "measuredSpeed": nil}) == 1000)
+		ShownSpeed(FromMap(map[string]any{"downloadSpeed": int64(1000), "measuredSpeed": nil})) == 1000)
 }
 
 func dump(v any) string { raw, _ := json.Marshal(v); return string(raw) }
@@ -79,26 +82,26 @@ func TestMetadataRows(t *testing.T) {
 		"bittorrent": map[string]any{"info": map[string]any{"name": "[METADATA]Some.Release.mkv"}},
 		"files":      []any{map[string]any{"path": "[METADATA]Some.Release.mkv", "uris": []any{}}},
 	})
-	check(t, "the metadata fetch is recognised", meta["isMetadata"] == true)
-	check(t, "and shown as the torrent it is fetching", meta["name"] == "Some.Release.mkv", meta["name"])
+	check(t, "the metadata fetch is recognised", meta.IsMetadata == true)
+	check(t, "and shown as the torrent it is fetching", meta.Name == "Some.Release.mkv", meta.Name)
 	finished := Normalize(map[string]any{
 		"gid": "m2", "status": "complete", "totalLength": "12361", "completedLength": "12361",
 		"infoHash": "abc", "followedBy": []any{"r2"},
 		"bittorrent": map[string]any{"announceList": []any{[]any{"http://tracker.example/announce"}}},
 		"files":      []any{map[string]any{"path": "[METADATA][Group] Some Release (Multi-Subs)", "uris": []any{}}},
 	})
-	check(t, "a finished fetch with no torrent info is still recognised", finished["isMetadata"] == true, dump(finished))
+	check(t, "a finished fetch with no torrent info is still recognised", finished.IsMetadata == true, dump(finished))
 	named := Normalize(map[string]any{
 		"gid": "r3", "status": "complete", "totalLength": "10", "completedLength": "10",
 		"bittorrent": map[string]any{"info": map[string]any{"name": "[METADATA]weird.but.real"}},
 		"files":      []any{map[string]any{"path": "/home/me/Downloads/[METADATA]weird.but.real", "uris": []any{}}},
 	})
-	check(t, "a real file that happens to carry the prefix is left alone", named["isMetadata"] == false, dump(named))
+	check(t, "a real file that happens to carry the prefix is left alone", named.IsMetadata == false, dump(named))
 	real := Normalize(map[string]any{
 		"gid": "r1", "status": "active", "totalLength": "10", "completedLength": "1",
 		"infoHash": "abc", "following": "m1",
 		"bittorrent": map[string]any{"info": map[string]any{"name": "Some.Release.mkv"}},
 		"files":      []any{map[string]any{"path": "/dl/Some.Release.mkv", "uris": []any{}}},
 	})
-	check(t, "the torrent itself is not", real["isMetadata"] == false)
+	check(t, "the torrent itself is not", real.IsMetadata == false)
 }

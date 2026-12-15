@@ -235,20 +235,16 @@ func (d *DownloadOnly) Observe(snapshot map[string]any) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	for _, row := range state.Rows(snapshot) {
-		gid := pyx.Str(row["gid"])
+		gid := row.GID
 		live[gid] = true
-		if !(enabled && pyx.Truthy(row["seeder"]) && row["status"] == "active") {
+		if !(enabled && row.Seeder && row.Is(state.StatusActive)) {
 			continue
 		}
 		if d.stopping[gid] || d.Exempt(gid) {
 			continue
 		}
 		d.stopping[gid] = true
-		name := pyx.Str(row["name"])
-		if _, ok := row["name"]; !ok {
-			name = gid
-		}
-		go d.stopSeeding(gid, name)
+		go d.stopSeeding(gid, row.Name)
 	}
 	for g := range d.stopping {
 		if !live[g] {

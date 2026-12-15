@@ -259,15 +259,8 @@ func (f *Finisher) PublicState() []map[string]any {
 	return out
 }
 
-func get(m map[string]any, k string, def any) any {
-	if v, ok := m[k]; ok {
-		return v
-	}
-	return def
-}
-
-func (f *Finisher) job(dl map[string]any, action, what string) map[string]any {
-	j := map[string]any{"gid": get(dl, "gid", ""), "name": get(dl, "name", ""), "action": action,
+func (f *Finisher) job(dl *state.Row, action, what string) map[string]any {
+	j := map[string]any{"gid": dl.GID, "name": dl.Name, "action": action,
 		"what": what, "status": "running", "message": "", "ts": state.Now()}
 	f.mu.Lock()
 	f.jobs = append([]map[string]any{j}, f.jobs...)
@@ -285,22 +278,21 @@ func (f *Finisher) update(j map[string]any, status, message string) {
 }
 
 // RootOf is where a finished download's files are.
-func RootOf(dl map[string]any) string {
-	if pyx.Truthy(dl["isTorrent"]) && pyx.Truthy(dl["dir"]) && pyx.Truthy(dl["name"]) {
-		folder := filepath.Join(pyx.Str(dl["dir"]), pyx.Str(dl["name"]))
+func RootOf(dl *state.Row) string {
+	if dl.IsTorrent && dl.Dir != "" && dl.Name != "" {
+		folder := filepath.Join(dl.Dir, dl.Name)
 		if exists(folder) {
 			return folder
 		}
 	}
-	p := pyx.StrOr(dl["path"], "")
-	if !pyx.Truthy(dl["path"]) {
-		p = "."
+	if dl.Path == "" {
+		return "."
 	}
-	return p
+	return dl.Path
 }
 
 // Extract every archive the download holds.
-func (f *Finisher) Extract(ctx context.Context, dl map[string]any, deleteArchive bool, pending []string) (string, error) {
+func (f *Finisher) Extract(ctx context.Context, dl *state.Row, deleteArchive bool, pending []string) (string, error) {
 	archives := ArchivesIn(RootOf(dl))
 	if len(archives) == 0 {
 		return "nothing to extract", nil
@@ -316,7 +308,7 @@ func (f *Finisher) Extract(ctx context.Context, dl map[string]any, deleteArchive
 	return strings.Join(notes, "; "), nil
 }
 
-func (f *Finisher) extractOne(ctx context.Context, dl map[string]any, first string, deleteArchive bool, pending []string) (string, error) {
+func (f *Finisher) extractOne(ctx context.Context, dl *state.Row, first string, deleteArchive bool, pending []string) (string, error) {
 	name := filepath.Base(first)
 	f.mu.Lock()
 	already := f.done[first]
@@ -437,28 +429,25 @@ func (f *Finisher) extractOne(ctx context.Context, dl map[string]any, first stri
 }
 
 // Run a command for a finished download.
-func (f *Finisher) Run(ctx context.Context, dl map[string]any, command string) (string, error) {
+func (f *Finisher) Run(ctx context.Context, dl *state.Row, command string) (string, error) {
 	return f.RunTimeout(ctx, dl, command, time.Hour)
 }
 
 // RunTimeout is Run with a time limit.
-func (f *Finisher) RunTimeout(ctx context.Context, dl map[string]any, command string, timeout time.Duration) (string, error) {
+func (f *Finisher) RunTimeout(ctx context.Context, dl *state.Row, command string, timeout time.Duration) (string, error) {
 	path := RootOf(dl)
-	dir := pyx.Str(dl["dir"])
-	if !pyx.Truthy(dl["dir"]) {
+	dir := dl.Dir
+	if dir == "" {
 		dir = filepath.Dir(path)
 		if !strings.Contains(path, "/") {
 			dir = ""
 		}
 	}
-	name := pyx.Str(dl["name"])
-	if !pyx.Truthy(dl["name"]) {
+	name := dl.Name
+	if name == "" {
 		name = filepath.Base(path)
 	}
-	gid := ""
-	if pyx.Truthy(dl["gid"]) {
-		gid = pyx.Str(dl["gid"])
-	}
+	gid := dl.GID
 	values := map[string]string{"path": path, "dir": dir, "name": name, "gid": gid}
 	line := Fill(command, values)
 	j := f.job(dl, "run", command)

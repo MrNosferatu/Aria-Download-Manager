@@ -196,7 +196,7 @@ func (a *App) kindArg(kind string) (string, error) {
 }
 
 // aria2Unfinished: aria2's running, queued and paused downloads, read now.
-func (a *App) aria2Unfinished(ctx context.Context) ([]map[string]any, error) {
+func (a *App) aria2Unfinished(ctx context.Context) ([]*state.Row, error) {
 	res, err := a.RPC.Multicall(ctx, []aria2.MC{
 		{Method: "aria2.tellActive", Params: []any{aria2.StatusKeys}},
 		{Method: "aria2.tellWaiting", Params: []any{0, 1000, aria2.StatusKeys}},
@@ -204,7 +204,7 @@ func (a *App) aria2Unfinished(ctx context.Context) ([]map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
-	var rows []map[string]any
+	var rows []*state.Row
 	for _, part := range res {
 		for _, item := range pyx.L(part) {
 			rows = append(rows, state.Normalize(pyx.M(item)))
@@ -629,8 +629,8 @@ func (a *App) routesMore(r *web.Router) {
 				if !session.Matches(row, kind) {
 					continue
 				}
-				gid := pyx.Str(row["gid"])
-				if row["status"] == "active" || row["status"] == "waiting" || a.Session.IsHeld(gid) {
+				gid := row.GID
+				if row.Is(state.StatusActive) || row.Is(state.StatusWaiting) || a.Session.IsHeld(gid) {
 					if _, err := a.RPC.Pause(ctx, gid, force); err != nil && !isAria2(err) {
 						return nil, err
 					}
@@ -669,8 +669,8 @@ func (a *App) routesMore(r *web.Router) {
 				return nil, err
 			}
 			for _, row := range rows {
-				if session.Matches(row, kind) && row["status"] == "paused" {
-					if _, err := a.RPC.Unpause(ctx, pyx.Str(row["gid"])); err != nil && !isAria2(err) {
+				if session.Matches(row, kind) && row.Is(state.StatusPaused) {
+					if _, err := a.RPC.Unpause(ctx, row.GID); err != nil && !isAria2(err) {
 						return nil, err
 					}
 				}
@@ -1187,17 +1187,17 @@ func (a *App) routesMore(r *web.Router) {
 		if err := b.Err(); err != nil {
 			return nil, err
 		}
-		var row map[string]any
-		for _, d := range pyx.L(a.Store.Snapshot()["downloads"]) {
-			if m := pyx.M(d); m["gid"] == gid {
-				row = m
+		var row *state.Row
+		for _, d := range state.Rows(a.Store.Snapshot()) {
+			if d.GID == gid {
+				row = d
 				break
 			}
 		}
 		if row == nil {
 			return nil, web.Errorf(404, "no such download")
 		}
-		dir := pyx.StrOr(row["dir"], "")
+		dir := row.Dir
 		if deref(file) != "" {
 			var list []any
 			if qbt.IsGID(gid) {
@@ -1218,7 +1218,7 @@ func (a *App) routesMore(r *web.Router) {
 			}
 			return openReported(target, filepath.Dir(target), wantFolder)
 		}
-		return openReported(pyx.StrOr(row["path"], ""), dir, wantFolder)
+		return openReported(row.Path, dir, wantFolder)
 	})
 	r.POST("/api/history/open", func(ctx context.Context, req *web.Request) (any, error) {
 		b := web.ParseBody(req)

@@ -18,6 +18,7 @@ import (
 
 	"github.com/MrNosferatu/Aria-Download-Manager/internal/appstart"
 	"github.com/MrNosferatu/Aria-Download-Manager/internal/config"
+	"github.com/MrNosferatu/Aria-Download-Manager/internal/state"
 	"github.com/MrNosferatu/Aria-Download-Manager/internal/testkit"
 	"github.com/MrNosferatu/Aria-Download-Manager/internal/testkit/fakearia2"
 )
@@ -113,7 +114,7 @@ func TestSlotPreservation(t *testing.T) {
 
 	c.Check("only one download runs to begin with",
 		fake.Status(first.GID) == "active" && fake.Status(second.GID) == "waiting")
-	row := map[string]any{"gid": first.GID, "downloadSpeed": int64(1000), "name": "FIRST.bin"}
+	row := &state.Row{GID: first.GID, DownloadSpeed: 1000, Name: "FIRST.bin"}
 	detail, _ := m.App.Rules.Dispatch(ctx, map[string]any{"resume_after_seconds": 0.5, "preserve_slot": true},
 		"pause_resume", row)
 	time.Sleep(1500 * time.Millisecond)

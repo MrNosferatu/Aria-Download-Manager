@@ -368,9 +368,9 @@ func equalInts(a, b []int64) bool {
 // Observe each (aria2-only) snapshot.
 func (p *FilePriorities) Observe(snapshot map[string]any) {
 	now := state.Now()
-	live := map[string]map[string]any{}
+	live := map[string]*state.Row{}
 	for _, row := range state.Rows(snapshot) {
-		live[pyx.Str(row["gid"])] = row
+		live[row.GID] = row
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -388,8 +388,8 @@ func (p *FilePriorities) Observe(snapshot map[string]any) {
 			continue
 		}
 		entry["seen"] = now
-		st := row["status"]
-		if st == "complete" || st == "error" || st == "removed" {
+		st := row.Status
+		if row.Final() {
 			if pyx.Truthy(entry["waiting"]) {
 				entry["waiting"] = false
 				p.dirty = true

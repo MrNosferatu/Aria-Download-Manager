@@ -21,6 +21,7 @@ import (
 	"github.com/MrNosferatu/Aria-Download-Manager/internal/app"
 	"github.com/MrNosferatu/Aria-Download-Manager/internal/config"
 	"github.com/MrNosferatu/Aria-Download-Manager/internal/pyx"
+	"github.com/MrNosferatu/Aria-Download-Manager/internal/state"
 	"github.com/MrNosferatu/Aria-Download-Manager/internal/web"
 )
 
@@ -263,6 +264,15 @@ func (m *Manager) RowNamed(name string) map[string]any {
 // Rows of a snapshot.
 func Rows(snap map[string]any) []map[string]any {
 	switch x := snap["downloads"].(type) {
+	case []*state.Row:
+		// As a client sees them: through JSON, integers as int64.
+		out := make([]map[string]any, 0, len(x))
+		for _, r := range x {
+			raw, _ := json.Marshal(r)
+			v, _ := pyx.Loads(raw)
+			out = append(out, pyx.M(v))
+		}
+		return out
 	case []map[string]any:
 		return x
 	case []any:

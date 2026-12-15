@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/MrNosferatu/Aria-Download-Manager/internal/state"
 )
 
 func check(t *testing.T, name string, ok bool, detail ...any) {
@@ -77,8 +79,8 @@ func TestExtract(t *testing.T) {
 	f := New(func(string, string, map[string]any) {})
 	dlDir := filepath.Join(tmp, "dl")
 	_ = os.MkdirAll(dlDir, 0o755)
-	dl := func(p string) map[string]any {
-		return map[string]any{"gid": filepath.Base(p), "name": filepath.Base(p), "path": p, "dir": filepath.Dir(p)}
+	dl := func(p string) *state.Row {
+		return &state.Row{GID: filepath.Base(p), Name: filepath.Base(p), Path: p, Dir: filepath.Dir(p)}
 	}
 
 	src := makeSrc(t, tmp, "top", map[string]string{"Album/01.flac": "a", "Album/02.flac": "b"})
@@ -156,8 +158,8 @@ func TestExtract(t *testing.T) {
 		src = makeSrc(t, tmp, n, map[string]string{n + ".mkv": n})
 		run(t, src, seven, "a", "-bd", filepath.Join(folder, n+".zip"), ".")
 	}
-	note, _ = f.Extract(ctx, map[string]any{"gid": "t", "name": "Season Pack", "dir": dlDir,
-		"path": filepath.Join(folder, "e1.zip"), "isTorrent": true}, false, nil)
+	note, _ = f.Extract(ctx, &state.Row{GID: "t", Name: "Season Pack", Dir: dlDir,
+		Path: filepath.Join(folder, "e1.zip"), IsTorrent: true}, false, nil)
 	check(t, "a torrent's folder has each archive in it extracted",
 		isFileAt(filepath.Join(folder, "e1", "e1.mkv")) && isFileAt(filepath.Join(folder, "e2", "e2.mkv")), note)
 }
@@ -169,12 +171,12 @@ func TestRun(t *testing.T) {
 	target := filepath.Join(tmp, "ran.txt")
 	weird := filepath.Join(tmp, "it's $(here).iso")
 	_ = os.WriteFile(weird, []byte("x"), 0o644)
-	_, _ = f.Run(ctx, map[string]any{"gid": "g1", "name": filepath.Base(weird), "path": weird, "dir": tmp},
+	_, _ = f.Run(ctx, &state.Row{GID: "g1", Name: filepath.Base(weird), Path: weird, Dir: tmp},
 		"printf '%s|%s|%s' {name} \"$ARIA_GID\" {path} > "+target)
 	got, _ := os.ReadFile(target)
 	check(t, "its values are filled in, quoted, and in its environment",
 		string(got) == filepath.Base(weird)+"|g1|"+weird, string(got))
-	_, err := f.Run(ctx, map[string]any{"gid": "g2", "name": "n", "path": tmp, "dir": tmp}, "echo oops; exit 3")
+	_, err := f.Run(ctx, &state.Row{GID: "g2", Name: "n", Path: tmp, Dir: tmp}, "echo oops; exit 3")
 	msg := ""
 	if err != nil {
 		msg = err.Error()

@@ -67,8 +67,8 @@ func orNil(v any) any {
 }
 
 // Finished: aria2 calls it complete, or a torrent is seeding.
-func Finished(dl map[string]any) bool {
-	return !pyx.Truthy(dl["isMetadata"]) && (dl["status"] == "complete" || pyx.Truthy(dl["seeder"]))
+func Finished(dl *state.Row) bool {
+	return !dl.IsMetadata && (dl.Is(state.StatusComplete) || dl.Seeder)
 }
 
 type trackState struct {
@@ -97,8 +97,8 @@ func (t *tracker) state(name string) *trackState {
 
 // Finisher extracts and runs commands for the finish rules.
 type Finisher interface {
-	Extract(ctx context.Context, dl map[string]any, deleteArchive bool, pending []string) (string, error)
-	Run(ctx context.Context, dl map[string]any, command string) (string, error)
+	Extract(ctx context.Context, dl *state.Row, deleteArchive bool, pending []string) (string, error)
+	Run(ctx context.Context, dl *state.Row, command string) (string, error)
 }
 
 // Engine is the rule engine.
@@ -249,23 +249,22 @@ func (e *Engine) SpeedSource(when map[string]any) string {
 }
 
 // SpeedOf is the speed a rule judges by, or nil when unknown.
-func (e *Engine) SpeedOf(dl, when map[string]any) any {
+func (e *Engine) SpeedOf(dl *state.Row, when map[string]any) any {
 	src := e.SpeedSource(when)
-	ariaSpeed := pyx.IntOr(dl["downloadSpeed"], 0)
-	measured := dl["measuredSpeed"]
+	measured := dl.MeasuredSpeed
 	switch src {
 	case "aria2":
-		return ariaSpeed
+		return dl.DownloadSpeed
 	case "measured":
 		if measured == nil {
 			return nil
 		}
-		return pyx.IntOr(measured, 0)
+		return *measured
 	}
 	if measured == nil {
-		return ariaSpeed
+		return dl.DownloadSpeed
 	}
-	return pyx.IntOr(measured, 0)
+	return *measured
 }
 
 func searchRE(pattern, s string) bool {
@@ -276,14 +275,14 @@ func searchRE(pattern, s string) bool {
 	return re.MatchString(s)
 }
 
-func (e *Engine) matches(when, dl map[string]any, t *tracker, now float64) bool {
+func (e *Engine) matches(when map[string]any, dl *state.Row, t *tracker, now float64) bool {
 	statuses := pyx.L(when["statuses"])
 	if len(statuses) == 0 {
 		statuses = []any{"active"}
 	}
 	found := false
 	for _, s := range statuses {
-		if s == dl["status"] {
+		if s == dl.Status {
 			found = true
 		}
 	}
@@ -312,42 +311,42 @@ func (e *Engine) matches(when, dl map[string]any, t *tracker, now float64) bool 
 			return false
 		}
 	}
-	if v, ok := when["connections_below"]; ok && !(pyx.IntOr(dl["connections"], 0) < pyx.IntOr(v, 0)) {
+	if v, ok := when["connections_below"]; ok && !(dl.Connections < pyx.IntOr(v, 0)) {
 		return false
 	}
-	progress := pyx.FloatOr(dl["progress"], 0)
+	progress := dl.Progress
 	if v, ok := when["min_progress"]; ok && progress < pyx.FloatOr(v, 0) {
 		return false
 	}
 	if v, ok := when["max_progress"]; ok && progress > pyx.FloatOr(v, 0) {
 		return false
 	}
-	if v, ok := when["min_size"]; ok && pyx.IntOr(dl["total"], 0) < pyx.IntOr(v, 0) {
+	if v, ok := when["min_size"]; ok && dl.Total < pyx.IntOr(v, 0) {
 		return false
 	}
-	if pyx.Truthy(when["torrent_only"]) && !pyx.Truthy(dl["isTorrent"]) {
+	if pyx.Truthy(when["torrent_only"]) && !dl.IsTorrent {
 		return false
 	}
-	if pyx.Truthy(when["http_only"]) && pyx.Truthy(dl["isTorrent"]) {
+	if pyx.Truthy(when["http_only"]) && dl.IsTorrent {
 		return false
 	}
-	if p := when["name_matches"]; pyx.Truthy(p) && !searchRE(pyx.Str(p), pyx.Str(dl["name"])) {
+	if p := when["name_matches"]; pyx.Truthy(p) && !searchRE(pyx.Str(p), dl.Name) {
 		return false
 	}
 	return true
 }
 
-func (e *Engine) finishMatches(when, dl map[string]any) bool {
-	if pyx.Truthy(when["torrent_only"]) && !pyx.Truthy(dl["isTorrent"]) {
+func (e *Engine) finishMatches(when map[string]any, dl *state.Row) bool {
+	if pyx.Truthy(when["torrent_only"]) && !dl.IsTorrent {
 		return false
 	}
-	if pyx.Truthy(when["http_only"]) && pyx.Truthy(dl["isTorrent"]) {
+	if pyx.Truthy(when["http_only"]) && dl.IsTorrent {
 		return false
 	}
-	if v, ok := when["min_size"]; ok && pyx.IntOr(dl["total"], 0) < pyx.IntOr(v, 0) {
+	if v, ok := when["min_size"]; ok && dl.Total < pyx.IntOr(v, 0) {
 		return false
 	}
-	name := pyx.StrOr(orNil(dl["name"]), "")
+	name := dl.Name
 	if kinds := pyx.L(when["kinds"]); len(kinds) > 0 {
 		cat := e.CategoryOf(name)
 		hit := false
@@ -368,11 +367,11 @@ func (e *Engine) finishMatches(when, dl map[string]any) bool {
 
 // checkFinished fires the finish rules for every download that just finished.
 // Called with e.mu held.
-func (e *Engine) checkFinished(ctx context.Context, rows []map[string]any, rules []map[string]any) {
+func (e *Engine) checkFinished(ctx context.Context, rows []*state.Row, rules []map[string]any) {
 	live := map[string]bool{}
-	var done []map[string]any
+	var done []*state.Row
 	for _, dl := range rows {
-		live[pyx.Str(dl["gid"])] = true
+		live[dl.GID] = true
 		if Finished(dl) {
 			done = append(done, dl)
 		}
@@ -384,19 +383,19 @@ func (e *Engine) checkFinished(ctx context.Context, rows []map[string]any, rules
 	}
 	if !e.primed {
 		for _, dl := range done {
-			e.finished[pyx.Str(dl["gid"])] = true
+			e.finished[dl.GID] = true
 		}
 		e.primed = true
 		return
 	}
-	pending := []any{}
+	pending := []string{}
 	for _, dl := range rows {
-		if !Finished(dl) && !pyx.Truthy(dl["isMetadata"]) {
-			pending = append(pending, pyx.StrOr(orNil(dl["name"]), ""))
+		if !Finished(dl) && !dl.IsMetadata {
+			pending = append(pending, dl.Name)
 		}
 	}
 	for _, dl := range done {
-		gid := pyx.Str(dl["gid"])
+		gid := dl.GID
 		if e.finished[gid] {
 			continue
 		}
@@ -404,9 +403,7 @@ func (e *Engine) checkFinished(ctx context.Context, rows []map[string]any, rules
 		for _, rule := range rules {
 			if IsFinishRule(rule) && e.finishMatches(pyx.M(rule["when"]), dl) {
 				st := &trackState{triggers: 1, lastTrigger: state.Now(), acting: true}
-				judged := pyx.CopyShallow(dl)
-				judged["pending"] = pending
-				go e.runAction(context.WithoutCancel(ctx), rule, judged, st)
+				go e.runAction(context.WithoutCancel(ctx), rule, judged{dl.Copy(), dl.DownloadSpeed, pending}, st)
 			}
 		}
 	}
@@ -434,9 +431,9 @@ func (e *Engine) Evaluate(ctx context.Context, snapshot map[string]any, dt float
 	}
 	seen := map[string]bool{}
 	for _, dl := range rows {
-		gid := pyx.Str(dl["gid"])
+		gid := dl.GID
 		// A magnet's metadata fetch is not a download anyone means to act on.
-		if pyx.Truthy(dl["isMetadata"]) {
+		if dl.IsMetadata {
 			continue
 		}
 		seen[gid] = true
@@ -445,7 +442,7 @@ func (e *Engine) Evaluate(ctx context.Context, snapshot map[string]any, dt float
 			t = &tracker{firstSeen: now, rules: map[string]*trackState{}}
 			e.tracked[gid] = t
 		}
-		if dl["status"] == "active" {
+		if dl.Is(state.StatusActive) {
 			if t.activeSince == 0 {
 				t.activeSince = now
 			}
@@ -482,9 +479,7 @@ func (e *Engine) Evaluate(ctx context.Context, snapshot map[string]any, dt float
 			st.triggers++
 			st.lastTrigger = now
 			st.acting = true
-			judged := pyx.CopyShallow(dl)
-			judged["judgedSpeed"] = e.SpeedOf(dl, when)
-			go e.runAction(context.WithoutCancel(ctx), rule, judged, st)
+			go e.runAction(context.WithoutCancel(ctx), rule, judged{dl.Copy(), e.SpeedOf(dl, when), nil}, st)
 		}
 	}
 	for gid := range e.tracked {
@@ -494,15 +489,15 @@ func (e *Engine) Evaluate(ctx context.Context, snapshot map[string]any, dt float
 	}
 }
 
-func judgedSpeed(dl map[string]any) any {
-	if v, ok := dl["judgedSpeed"]; ok {
-		return v
-	}
-	return dl["downloadSpeed"]
+// judged is a download as a rule saw it when it fired.
+type judged struct {
+	*state.Row
+	speed   any      // the speed judged by (nil: not measured)
+	pending []string // finish rules: what is still downloading
 }
 
-func (e *Engine) runAction(ctx context.Context, rule, dl map[string]any, st *trackState) {
-	gid := pyx.Str(dl["gid"])
+func (e *Engine) runAction(ctx context.Context, rule map[string]any, dl judged, st *trackState) {
+	gid := dl.GID
 	name := pyx.Str(rule["name"])
 	action := pyx.StrOr(rule["action"], "log_only")
 	defer func() {
@@ -512,12 +507,12 @@ func (e *Engine) runAction(ctx context.Context, rule, dl map[string]any, st *tra
 	}()
 	detail, err := e.dispatch(ctx, rule, action, dl)
 	if err != nil {
-		e.store.AddEvent("error", fmt.Sprintf("[%s] %s failed on %s: %s", name, action, pyx.Str(dl["name"]), errText(err)),
+		e.store.AddEvent("error", fmt.Sprintf("[%s] %s failed on %s: %s", name, action, dl.Name, errText(err)),
 			map[string]any{"gid": gid, "rule": name})
 		return
 	}
-	speed := judgedSpeed(dl)
-	entry := map[string]any{"ts": state.Now(), "rule": name, "gid": gid, "name": dl["name"],
+	speed := dl.speed
+	entry := map[string]any{"ts": state.Now(), "rule": name, "gid": gid, "name": dl.Name,
 		"action": action, "speed": speed, "detail": detail}
 	e.mu.Lock()
 	e.triggerLog = append([]map[string]any{entry}, e.triggerLog...)
@@ -529,7 +524,7 @@ func (e *Engine) runAction(ctx context.Context, rule, dl map[string]any, st *tra
 	if !ok {
 		phrase = action
 	}
-	msg := fmt.Sprintf("[%s] %s %s", name, phrase, pyx.Str(dl["name"]))
+	msg := fmt.Sprintf("[%s] %s %s", name, phrase, dl.Name)
 	if detail != "" {
 		msg += " (" + detail + ")"
 	}
@@ -545,9 +540,9 @@ func (e *Engine) sleep(seconds float64) {
 	}
 }
 
-func (e *Engine) dispatch(ctx context.Context, rule map[string]any, action string, dl map[string]any) (string, error) {
-	gid := pyx.Str(dl["gid"])
-	speed := pyx.Str(judgedSpeed(dl))
+func (e *Engine) dispatch(ctx context.Context, rule map[string]any, action string, dl judged) (string, error) {
+	gid := dl.GID
+	speed := pyx.Str(dl.speed)
 	switch action {
 	case "log_only":
 		return speed + " B/s", nil
@@ -604,13 +599,13 @@ func (e *Engine) dispatch(ctx context.Context, rule map[string]any, action strin
 			return "", errors.New("finish actions are not available")
 		}
 		if action == "extract" {
-			pending := []string{}
-			for _, p := range pyx.L(dl["pending"]) {
-				pending = append(pending, pyx.Str(p))
+			pending := dl.pending
+			if pending == nil {
+				pending = []string{}
 			}
-			return e.Finisher.Extract(ctx, dl, pyx.Truthy(rule["delete_archive"]), pending)
+			return e.Finisher.Extract(ctx, dl.Row, pyx.Truthy(rule["delete_archive"]), pending)
 		}
-		return e.Finisher.Run(ctx, dl, pyx.StrOr(orNil(rule["command"]), ""))
+		return e.Finisher.Run(ctx, dl.Row, pyx.StrOr(orNil(rule["command"]), ""))
 	}
 	return "", fmt.Errorf("unknown action '%s'", action)
 }
@@ -792,6 +787,6 @@ func (e *Engine) PublicState() map[string]any {
 func (e *Engine) Restart(ctx context.Context, gid string) (string, error) { return e.restart(ctx, gid) }
 
 // Dispatch runs one action on a download now, as rule would.
-func (e *Engine) Dispatch(ctx context.Context, rule map[string]any, action string, dl map[string]any) (string, error) {
-	return e.dispatch(ctx, rule, action, dl)
+func (e *Engine) Dispatch(ctx context.Context, rule map[string]any, action string, dl *state.Row) (string, error) {
+	return e.dispatch(ctx, rule, action, judged{dl, dl.DownloadSpeed, nil})
 }

@@ -24,13 +24,13 @@ func engineWith(t *testing.T, yaml string) *Engine {
 	return &Engine{cfg: cfg, tracked: map[string]*tracker{}, finished: map[string]bool{}}
 }
 
-func row(kw map[string]any) map[string]any {
+func row(kw map[string]any) *state.Row {
 	out := map[string]any{"gid": "g", "status": "active", "downloadSpeed": int64(0), "measuredSpeed": nil,
 		"connections": int64(4), "progress": 10.0, "total": int64(1 << 30), "isTorrent": false, "name": "f.bin"}
 	for k, v := range kw {
 		out[k] = v
 	}
-	return out
+	return state.FromMap(out)
 }
 
 func check(t *testing.T, name string, ok bool, detail ...any) {
@@ -70,8 +70,8 @@ func TestRuleTiming(t *testing.T) {
 
 func TestSpeedSources(t *testing.T) {
 	e := engineWith(t, "{}\n")
-	lagging := map[string]any{"downloadSpeed": int64(5_000_000), "measuredSpeed": int64(0)}
-	fresh := map[string]any{"downloadSpeed": int64(5_000_000), "measuredSpeed": nil}
+	lagging := state.FromMap(map[string]any{"downloadSpeed": int64(5_000_000), "measuredSpeed": int64(0)})
+	fresh := state.FromMap(map[string]any{"downloadSpeed": int64(5_000_000), "measuredSpeed": nil})
 	src := func(s string) map[string]any { return map[string]any{"speed_source": s} }
 	check(t, "hybrid is the default", e.SpeedSource(nil) == "hybrid")
 	check(t, "an unknown value falls back to hybrid", e.SpeedSource(src("nonsense")) == "hybrid")
@@ -86,10 +86,7 @@ func TestSpeedSources(t *testing.T) {
 	check(t, "a rule overrides the global setting", g.SpeedOf(lagging, src("measured")) == int64(0))
 
 	tr := &tracker{firstSeen: 0, activeSince: 1}
-	r := row(map[string]any{"progress": 5.0})
-	for k, v := range fresh {
-		r[k] = v
-	}
+	r := row(map[string]any{"progress": 5.0, "downloadSpeed": fresh.DownloadSpeed, "measuredSpeed": nil})
 	strict := map[string]any{"statuses": []any{"active"}, "speed_below": int64(1000),
 		"speed_source": "measured", "min_age_seconds": int64(0)}
 	check(t, "a rule does not fire while the measured speed is unknown", !e.matches(strict, r, tr, 100))
@@ -98,9 +95,10 @@ func TestSpeedSources(t *testing.T) {
 func TestRuleDownloadType(t *testing.T) {
 	e := engineWith(t, "{}\n")
 	tr := &tracker{firstSeen: 0}
-	torrent := map[string]any{"status": "active", "isTorrent": true, "connections": int64(8), "progress": 10.0,
+	torrentMap := map[string]any{"status": "active", "isTorrent": true, "connections": int64(8), "progress": 10.0,
 		"total": int64(100), "name": "a.torrent", "downloadSpeed": int64(0), "measuredSpeed": int64(0)}
-	plain := with(with(torrent, "isTorrent", false), "name", "a.bin")
+	torrent := state.FromMap(torrentMap)
+	plain := state.FromMap(with(with(torrentMap, "isTorrent", false), "name", "a.bin"))
 	both := map[string]any{"statuses": []any{"active"}}
 	check(t, "by default a rule judges either kind", e.matches(both, torrent, tr, 1e6) && e.matches(both, plain, tr, 1e6))
 	onlyT := with(both, "torrent_only", true)
@@ -147,7 +145,7 @@ func TestMetadataNotTracked(t *testing.T) {
 		"bittorrent": map[string]any{"info": map[string]any{"name": "Some.Release.mkv"}},
 		"files":      []any{map[string]any{"path": "/dl/Some.Release.mkv", "uris": []any{}}},
 	})
-	e.Evaluate(context.Background(), map[string]any{"downloads": []map[string]any{meta, real}}, 1)
+	e.Evaluate(context.Background(), map[string]any{"downloads": []*state.Row{meta, real}}, 1)
 	keys := []string{}
 	for k := range e.tracked {
 		keys = append(keys, k)

@@ -23,6 +23,7 @@ import (
 	"github.com/MrNosferatu/Aria-Download-Manager/internal/config"
 	"github.com/MrNosferatu/Aria-Download-Manager/internal/limits"
 	"github.com/MrNosferatu/Aria-Download-Manager/internal/pyx"
+	"github.com/MrNosferatu/Aria-Download-Manager/internal/state"
 )
 
 // EventFunc logs to the manager's events.
@@ -679,8 +680,22 @@ func get(m map[string]any, k string, def any) any {
 
 func n(v any) int64 { return pyx.IntOr(v, 0) }
 
+func optStr(p *string) any {
+	if p == nil {
+		return nil
+	}
+	return *p
+}
+
+func stampPtr(v any) *int64 {
+	if x, ok := stamp(v).(int64); ok {
+		return &x
+	}
+	return nil
+}
+
 // Row shapes a torrent like an aria2 row.
-func (e *Engine) Row(t map[string]any) map[string]any {
+func (e *Engine) Row(t map[string]any) *state.Row {
 	h := strings.ToLower(pyx.StrOr(t["hash"], ""))
 	st := pyx.StrOr(t["state"], "")
 	status := StatusOf(st)
@@ -693,52 +708,54 @@ func (e *Engine) Row(t map[string]any) map[string]any {
 	} else {
 		downloadOnly = ratioLimit == 0 && timeLimit == 0
 	}
-	var errMsg, errCode any
+	var errMsg, errCode *string
 	switch st {
 	case "missingFiles":
-		errMsg = "The torrent's files are missing"
+		errMsg = state.Ptr("The torrent's files are missing")
 	case "error":
-		errMsg = "qBittorrent reported an I/O error (see its log)"
+		errMsg = state.Ptr("qBittorrent reported an I/O error (see its log)")
 	}
 	if errMsg != nil {
-		errCode = "qbittorrent"
+		errCode = state.Ptr("qbittorrent")
 	}
 	progress := 0.0
 	if total != 0 {
 		progress = pyx.Round(float64(done)/float64(total)*100, 2)
 	}
-	var etaOut any
+	var etaOut *int64
 	if speed > 0 && eta > 0 && eta < ETAInfinite {
-		etaOut = eta
+		etaOut = &eta
 	}
-	name := t["name"]
-	if !pyx.Truthy(name) {
+	name := strOrEmpty(t["name"])
+	if name == "" {
 		name = h
 	}
 	e.mu.Lock()
 	files := e.fileCounts[h]
 	e.mu.Unlock()
-	row := map[string]any{
-		"gid": GIDFor(h), "engine": EngineName, "status": status, "name": name,
-		"isMetadata": Metadata[st], "total": total, "completed": done, "uploaded": n(t["uploaded"]),
-		"progress": progress, "downloadSpeed": speed, "uploadSpeed": n(t["upspeed"]),
-		"connections": n(t["num_seeds"]) + n(t["num_leechs"]), "numSeeders": n(t["num_seeds"]),
-		"seeder": Seeding[st] || st == "queuedUP", "dir": get(t, "save_path", ""), "eta": etaOut,
-		"numFiles": files, "numPieces": 0, "pieceLength": 0, "isTorrent": true, "infoHash": h,
-		"errorCode": errCode, "errorMessage": errMsg, "following": nil, "followedBy": []any{},
-		"path": strOrEmpty(t["content_path"]), "firstUri": strOrEmpty(t["magnet_uri"]),
-		"downloadOnly": downloadOnly, "sequential": pyx.Truthy(t["seq_dl"]),
-		"firstLastPiece": pyx.Truthy(t["f_l_piece_prio"]), "qbState": st,
-		"addedOn": stamp(t["added_on"]), "completedOn": stamp(t["completion_on"]),
+	row := &state.Row{
+		GID: GIDFor(h), Engine: EngineName, Status: status, Name: name,
+		IsMetadata: Metadata[st], Total: total, Completed: done, Uploaded: n(t["uploaded"]),
+		Progress: progress, DownloadSpeed: speed, UploadSpeed: n(t["upspeed"]),
+		Connections: n(t["num_seeds"]) + n(t["num_leechs"]), NumSeeders: n(t["num_seeds"]),
+		Seeder: Seeding[st] || st == "queuedUP", Dir: pyx.StrOr(get(t, "save_path", ""), ""), ETA: etaOut,
+		NumFiles: files, IsTorrent: true, InfoHash: h,
+		ErrorCode: errCode, ErrorMessage: errMsg, FollowedBy: []string{},
+		Path: strOrEmpty(t["content_path"]), FirstURI: strOrEmpty(t["magnet_uri"]),
+		QBit: &state.QBitInfo{
+			DownloadOnly: downloadOnly, Sequential: pyx.Truthy(t["seq_dl"]),
+			FirstLastPiece: pyx.Truthy(t["f_l_piece_prio"]), State: st,
+			AddedOn: stampPtr(t["added_on"]), CompletedOn: stampPtr(t["completion_on"]),
+		},
 	}
 	if prio := n(t["priority"]); status == "waiting" && prio > 0 {
-		row["queuePosition"] = prio - 1
+		row.QueuePosition = state.Ptr(prio - 1)
 	}
 	return row
 }
 
 // Poll returns rows plus transfer totals; ok=false while qBittorrent is down.
-func (e *Engine) Poll(ctx context.Context) ([]map[string]any, map[string]any, bool) {
+func (e *Engine) Poll(ctx context.Context) ([]*state.Row, map[string]any, bool) {
 	if !e.Ready() {
 		return nil, nil, false
 	}
@@ -802,7 +819,7 @@ func (e *Engine) Poll(ctx context.Context) ([]map[string]any, map[string]any, bo
 		}
 	}
 	e.mu.Unlock()
-	rows := make([]map[string]any, 0, len(torrents))
+	rows := make([]*state.Row, 0, len(torrents))
 	for _, raw := range torrents {
 		rows = append(rows, e.Row(pyx.M(raw)))
 	}
@@ -811,18 +828,18 @@ func (e *Engine) Poll(ctx context.Context) ([]map[string]any, map[string]any, bo
 }
 
 // stopSeeders stops a download-only torrent found seeding.
-func (e *Engine) stopSeeders(rows []map[string]any) {
+func (e *Engine) stopSeeders(rows []*state.Row) {
 	live := map[string]bool{}
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	for _, row := range rows {
-		h := pyx.Str(row["infoHash"])
+		h := row.InfoHash
 		live[h] = true
-		if !(pyx.Truthy(row["downloadOnly"]) && pyx.Truthy(row["seeder"]) && !e.stopping[h]) {
+		if !(row.QBit.DownloadOnly && row.Seeder && !e.stopping[h]) {
 			continue
 		}
 		e.stopping[h] = true
-		go e.stopSeeding(h, pyx.Str(row["name"]))
+		go e.stopSeeding(h, row.Name)
 	}
 	for h := range e.stopping {
 		if !live[h] {
@@ -1091,22 +1108,22 @@ func (e *Engine) Detail(ctx context.Context, gid string) (map[string]any, error)
 	return map[string]any{
 		"engine": EngineName,
 		"status": map[string]any{
-			"gid": gid, "status": row["status"], "dir": savePath,
-			"totalLength": s(row["total"]), "completedLength": s(row["completed"]),
-			"uploadLength": s(row["uploaded"]), "downloadSpeed": s(row["downloadSpeed"]),
-			"uploadSpeed": s(row["uploadSpeed"]), "connections": s(row["connections"]),
-			"numSeeders": s(row["numSeeders"]), "infoHash": h,
+			"gid": gid, "status": row.Status, "dir": savePath,
+			"totalLength": s(row.Total), "completedLength": s(row.Completed),
+			"uploadLength": s(row.Uploaded), "downloadSpeed": s(row.DownloadSpeed),
+			"uploadSpeed": s(row.UploadSpeed), "connections": s(row.Connections),
+			"numSeeders": s(row.NumSeeders), "infoHash": h,
 			"numPieces": s(numPieces), "pieceLength": s(pieceSize),
-			"errorCode": row["errorCode"], "errorMessage": row["errorMessage"],
-			"bittorrent": map[string]any{"info": map[string]any{"name": row["name"]}, "comment": get(props, "comment", "")},
-			"qbState":    row["qbState"], "ratio": t["ratio"],
+			"errorCode": optStr(row.ErrorCode), "errorMessage": optStr(row.ErrorMessage),
+			"bittorrent": map[string]any{"info": map[string]any{"name": row.Name}, "comment": get(props, "comment", "")},
+			"qbState":    row.QBit.State, "ratio": t["ratio"],
 		},
 		"files": fileRows,
 		"uris":  uris,
 		"options": map[string]any{
 			"max-download-limit": maxZero(t["dl_limit"]), "max-upload-limit": maxZero(t["up_limit"]),
-			"download-only": tf(pyx.Truthy(row["downloadOnly"])),
-			Sequential:      tf(pyx.Truthy(row["sequential"])), FirstLast: tf(pyx.Truthy(row["firstLastPiece"])),
+			"download-only": tf(row.QBit.DownloadOnly),
+			Sequential:      tf(row.QBit.Sequential), FirstLast: tf(row.QBit.FirstLastPiece),
 		},
 		"servers":  []any{},
 		"peers":    peerRows,

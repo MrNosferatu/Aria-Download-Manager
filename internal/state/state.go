@@ -94,14 +94,10 @@ func IsMetadata(item map[string]any) bool {
 
 // ShownSpeed is the one speed a download shows, everywhere it is shown: the
 // measured one wins when it clearly disagrees with aria2's long average.
-func ShownSpeed(row map[string]any) int64 {
-	speed := toInt(row["downloadSpeed"])
-	var measured any
-	if row["engine"] != "qbittorrent" {
-		measured = row["measuredSpeed"]
-	}
-	if measured != nil {
-		m := pyx.FloatOr(measured, 0)
+func ShownSpeed(row *Row) int64 {
+	speed := row.DownloadSpeed
+	if row.Engine != EngineQBit && row.MeasuredSpeed != nil {
+		m := float64(*row.MeasuredSpeed)
 		if math.Abs(m-float64(speed)) > math.Max(65536, float64(speed)*0.35) {
 			return int64(m)
 		}
@@ -109,22 +105,24 @@ func ShownSpeed(row map[string]any) int64 {
 	return speed
 }
 
-func orDefault(v any, def any) any {
+// optStr is an aria2 string field that may be missing.
+func optStr(v any) *string {
 	if v == nil {
-		return def
+		return nil
 	}
-	return v
+	s := pyx.Str(v)
+	return &s
 }
 
 // Normalize turns an aria2 status into a row.
-func Normalize(item map[string]any) map[string]any {
+func Normalize(item map[string]any) *Row {
 	total := toInt(item["totalLength"])
 	done := toInt(item["completedLength"])
 	speed := toInt(item["downloadSpeed"])
 	files := pyx.L(item["files"])
-	var eta any
+	var eta *int64
 	if speed > 0 && total > done {
-		eta = pyx.RoundInt(float64(total-done) / float64(speed))
+		eta = Ptr(int64(pyx.RoundInt(float64(total-done) / float64(speed))))
 	}
 	metadata := IsMetadata(item)
 	name := DeriveName(item)
@@ -154,73 +152,61 @@ outer:
 			}
 		}
 	}
-	followedBy := item["followedBy"]
-	if !pyx.Truthy(followedBy) {
-		followedBy = []any{}
+	followedBy := []string{}
+	for _, g := range pyx.L(item["followedBy"]) {
+		followedBy = append(followedBy, pyx.Str(g))
 	}
-	return map[string]any{
-		"gid":            orDefault(item["gid"], ""),
-		"engine":         "aria2",
-		"status":         orDefault(item["status"], "unknown"),
-		"name":           name,
-		"isMetadata":     metadata,
-		"total":          total,
-		"completed":      done,
-		"uploaded":       toInt(item["uploadLength"]),
-		"progress":       progress,
-		"downloadSpeed":  speed,
-		"uploadSpeed":    toInt(item["uploadSpeed"]),
-		"connections":    toInt(item["connections"]),
-		"numSeeders":     toInt(item["numSeeders"]),
-		"seeder":         item["seeder"] == "true",
-		"dir":            orDefault(item["dir"], ""),
-		"eta":            eta,
-		"numFiles":       len(files),
-		"verifiedLength": toInt(item["verifiedLength"]),
-		"verifyPending":  item["verifyIntegrityPending"] == "true",
-		"numPieces":      toInt(item["numPieces"]),
-		"pieceLength":    toInt(item["pieceLength"]),
-		"isTorrent":      pyx.Truthy(item["bittorrent"]),
-		"infoHash":       orDefault(item["infoHash"], ""),
-		"errorCode":      item["errorCode"],
-		"errorMessage":   item["errorMessage"],
-		"following":      item["following"],
-		"followedBy":     followedBy,
-		"path":           path,
-		"firstUri":       firstURI,
+	status := "unknown"
+	if v := item["status"]; v != nil {
+		status = pyx.Str(v)
+	}
+	return &Row{
+		GID:           pyx.StrOr(item["gid"], ""),
+		Engine:        EngineAria2,
+		Status:        status,
+		Name:          name,
+		IsMetadata:    metadata,
+		Total:         total,
+		Completed:     done,
+		Uploaded:      toInt(item["uploadLength"]),
+		Progress:      progress,
+		DownloadSpeed: speed,
+		UploadSpeed:   toInt(item["uploadSpeed"]),
+		Connections:   toInt(item["connections"]),
+		NumSeeders:    toInt(item["numSeeders"]),
+		Seeder:        item["seeder"] == "true",
+		Dir:           pyx.StrOr(item["dir"], ""),
+		ETA:           eta,
+		NumFiles:      len(files),
+		Aria2: &Aria2Info{
+			VerifiedLength: toInt(item["verifiedLength"]),
+			VerifyPending:  item["verifyIntegrityPending"] == "true",
+		},
+		NumPieces:    toInt(item["numPieces"]),
+		PieceLength:  toInt(item["pieceLength"]),
+		IsTorrent:    pyx.Truthy(item["bittorrent"]),
+		InfoHash:     pyx.StrOr(item["infoHash"], ""),
+		ErrorCode:    optStr(item["errorCode"]),
+		ErrorMessage: optStr(item["errorMessage"]),
+		Following:    optStr(item["following"]),
+		FollowedBy:   followedBy,
+		Path:         path,
+		FirstURI:     firstURI,
 	}
 }
 
-// Rows is snapshot["downloads"] as row maps.
-func Rows(snapshot map[string]any) []map[string]any {
-	switch x := snapshot["downloads"].(type) {
-	case []map[string]any:
-		return x
-	case []any:
-		out := make([]map[string]any, 0, len(x))
-		for _, r := range x {
-			if m, ok := r.(map[string]any); ok {
-				out = append(out, m)
-			}
-		}
-		return out
-	}
-	return nil
-}
-
-func engineOf(row map[string]any) string {
-	if e, ok := row["engine"]; ok {
-		return pyx.Str(e)
-	}
-	return "aria2"
+// Rows is snapshot["downloads"].
+func Rows(snapshot map[string]any) []*Row {
+	rows, _ := snapshot["downloads"].([]*Row)
+	return rows
 }
 
 // Aria2Only is the snapshot as aria2 alone sees it: no other engine's rows.
 func Aria2Only(snapshot map[string]any) map[string]any {
 	out := pyx.CopyShallow(snapshot)
-	rows := []map[string]any{}
+	rows := []*Row{}
 	for _, r := range Rows(snapshot) {
-		if engineOf(r) == "aria2" {
+		if r.Engine == EngineAria2 {
 			rows = append(rows, r)
 		}
 	}
@@ -256,7 +242,7 @@ func NewStore(maxEvents int) *Store {
 	}
 	return &Store{
 		snapshot: map[string]any{
-			"ts": 0.0, "downloads": []map[string]any{}, "global": map[string]any{},
+			"ts": 0.0, "downloads": []*Row{}, "global": map[string]any{},
 			"counts": map[string]any{}, "aria2": map[string]any{}, "rules": map[string]any{},
 		},
 		maxEvents: maxEvents,
@@ -365,12 +351,12 @@ type Rules interface {
 // Session is the session pause.
 type Session interface {
 	Paused() bool
-	Enforce(ctx context.Context, rows []map[string]any, othersSeen bool)
+	Enforce(ctx context.Context, rows []*Row, othersSeen bool)
 }
 
 // Source is another engine's downloads (qBittorrent): rows and transfer info,
 // ok=false while unavailable.
-type Source func(ctx context.Context) (rows []map[string]any, transfer map[string]any, ok bool)
+type Source func(ctx context.Context) (rows []*Row, transfer map[string]any, ok bool)
 
 // Status is the supervisor's status.
 type Status interface{ Status() map[string]any }
@@ -401,7 +387,7 @@ type Poller struct {
 	extras        []Extra
 	observers     []func(map[string]any)
 	sources       []Source
-	remoteSources []func() []map[string]any
+	remoteSources []func() []*Row
 	session       Session
 
 	wake      chan struct{}
@@ -443,7 +429,7 @@ func (p *Poller) AddObserver(fn func(map[string]any)) {
 func (p *Poller) AddSource(fn Source) { p.mu.Lock(); p.sources = append(p.sources, fn); p.mu.Unlock() }
 
 // AddRemoteSource adds downloads running elsewhere (the phone).
-func (p *Poller) AddRemoteSource(fn func() []map[string]any) {
+func (p *Poller) AddRemoteSource(fn func() []*Row) {
 	p.mu.Lock()
 	p.remoteSources = append(p.remoteSources, fn)
 	p.mu.Unlock()
@@ -618,11 +604,10 @@ func (p *Poller) failed(msg string) {
 
 // measureSpeed adds measuredSpeed: bytes actually written, over a short
 // window of several samples (aria2 completes data in piece-sized chunks).
-func (p *Poller) measureSpeed(row map[string]any, now float64) {
-	gid := pyx.Str(row["gid"])
-	samples := p.progress[gid]
-	row["measuredSpeed"] = nil
-	done := toInt(row["completed"])
+func (p *Poller) measureSpeed(row *Row, now float64) {
+	samples := p.progress[row.GID]
+	row.Measured, row.MeasuredSpeed = true, nil
+	done := row.Completed
 	if len(samples) > 0 {
 		oldest := samples[0]
 		elapsed := now - oldest.ts
@@ -630,14 +615,14 @@ func (p *Poller) measureSpeed(row map[string]any, now float64) {
 		if delta < 0 {
 			samples = samples[:0] // restarted or truncated
 		} else if elapsed >= MinSpeedWindow {
-			row["measuredSpeed"] = int64(float64(delta) / elapsed)
+			row.MeasuredSpeed = Ptr(int64(float64(delta) / elapsed))
 		}
 	}
 	samples = append(samples, sample{now, done})
 	if len(samples) > SpeedSamples {
 		samples = samples[len(samples)-SpeedSamples:]
 	}
-	p.progress[gid] = samples
+	p.progress[row.GID] = samples
 }
 
 func statusKeys() []any {
@@ -667,12 +652,12 @@ func (p *Poller) PollOnce(ctx context.Context) (map[string]any, error) {
 	active, waiting, stopped := pyx.L(results[0]), pyx.L(results[1]), pyx.L(results[2])
 	stat := pyx.M(results[3])
 	now := Now()
-	downloads := []map[string]any{}
+	downloads := []*Row{}
 	for bi, bucket := range [][]any{active, waiting, stopped} {
 		for offset, item := range bucket {
 			row := Normalize(pyx.M(item))
 			if bi == 1 {
-				row["queuePosition"] = offset
+				row.QueuePosition = Ptr(int64(offset))
 			}
 			p.measureSpeed(row, now)
 			downloads = append(downloads, row)
@@ -680,7 +665,7 @@ func (p *Poller) PollOnce(ctx context.Context) (map[string]any, error) {
 	}
 	p.mu.Lock()
 	sources := append([]Source{}, p.sources...)
-	remotes := append([]func() []map[string]any{}, p.remoteSources...)
+	remotes := append([]func() []*Row{}, p.remoteSources...)
 	session := p.session
 	p.mu.Unlock()
 	var extraUp int64
@@ -701,14 +686,14 @@ func (p *Poller) PollOnce(ctx context.Context) (map[string]any, error) {
 	var downTotal int64
 	for _, row := range downloads {
 		sp := ShownSpeed(row)
-		row["speed"] = sp
-		left := toInt(row["total"]) - toInt(row["completed"])
-		if row["status"] == "active" {
+		row.Speed = sp
+		left := row.Total - row.Completed
+		if row.Status == StatusActive {
 			downTotal += sp
 			if sp > 0 && left > 0 {
-				row["eta"] = pyx.RoundInt(float64(left) / float64(sp))
+				row.SetETA(int64(pyx.RoundInt(float64(left) / float64(sp))))
 			} else {
-				row["eta"] = nil
+				row.ETA = nil
 			}
 		}
 	}
@@ -717,8 +702,8 @@ func (p *Poller) PollOnce(ctx context.Context) (map[string]any, error) {
 		session.Enforce(ctx, downloads, othersSeen)
 		downTotal = 0
 		for _, row := range downloads {
-			if row["status"] == "active" {
-				downTotal += toInt(row["speed"])
+			if row.Status == StatusActive {
+				downTotal += row.Speed
 			}
 		}
 		extraUp = 0
@@ -728,15 +713,15 @@ func (p *Poller) PollOnce(ctx context.Context) (map[string]any, error) {
 	for _, src := range remotes {
 		rows := safeRows(src)
 		for _, row := range rows {
-			row["speed"] = toInt(row["downloadSpeed"])
+			row.Speed = row.DownloadSpeed
 			downloads = append(downloads, row)
 		}
 	}
 	// Forget downloads that have gone away.
 	live := map[string]bool{}
 	for _, d := range downloads {
-		if g := pyx.S(d["gid"]); g != "" {
-			live[g] = true
+		if d.GID != "" {
+			live[d.GID] = true
 		}
 	}
 	for gid := range p.progress {
@@ -746,18 +731,16 @@ func (p *Poller) PollOnce(ctx context.Context) (map[string]any, error) {
 	}
 	// A finished download's file can be moved or deleted behind our back.
 	for _, row := range downloads {
-		path := pyx.S(row["path"])
-		st := row["status"]
-		if path != "" && !pyx.Truthy(row["isMetadata"]) && (st == "complete" || st == "error") {
-			_, err := os.Stat(path)
-			row["fileExists"] = err == nil
+		if row.Path != "" && !row.IsMetadata && (row.Is(StatusComplete) || row.Is(StatusError)) {
+			_, err := os.Stat(row.Path)
+			row.FileExists = Ptr(err == nil)
 		}
 	}
 	rowsIn := func(statuses ...string) int {
 		n := 0
 		for _, d := range downloads {
 			for _, s := range statuses {
-				if d["status"] == s {
+				if d.Status == s {
 					n++
 					break
 				}
@@ -769,13 +752,13 @@ func (p *Poller) PollOnce(ctx context.Context) (map[string]any, error) {
 	// "N downloading" and the overall progress.
 	seeding := 0
 	for _, d := range downloads {
-		if d["status"] == "active" && pyx.Truthy(d["seeder"]) {
+		if d.Is(StatusActive) && d.Seeder {
 			seeding++
 		}
 	}
 	othersStopped := 0
 	for _, d := range downloads {
-		if engineOf(d) != "aria2" && (d["status"] == "complete" || d["status"] == "error") {
+		if d.Engine != EngineAria2 && (d.Is(StatusComplete) || d.Is(StatusError)) {
 			othersStopped++
 		}
 	}
@@ -806,7 +789,7 @@ func (p *Poller) PollOnce(ctx context.Context) (map[string]any, error) {
 	}, nil
 }
 
-func safeRows(fn func() []map[string]any) (rows []map[string]any) {
+func safeRows(fn func() []*Row) (rows []*Row) {
 	defer func() {
 		if recover() != nil {
 			rows = nil

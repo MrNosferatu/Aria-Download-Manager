@@ -32,11 +32,10 @@ func verb(action string) string {
 // Downloading: something is still to finish, running (not just sharing) or queued.
 func Downloading(snapshot map[string]any) bool {
 	for _, dl := range state.Rows(snapshot) {
-		if dl["engine"] == "remote" {
+		if dl.Engine == state.EngineRemote {
 			continue
 		}
-		st := dl["status"]
-		if st == "waiting" || (st == "active" && !pyx.Truthy(dl["seeder"])) {
+		if dl.Is(state.StatusWaiting) || dl.Downloading() {
 			return true
 		}
 	}

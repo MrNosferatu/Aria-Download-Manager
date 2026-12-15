@@ -18,6 +18,7 @@ import (
 
 	"github.com/MrNosferatu/Aria-Download-Manager/internal/config"
 	"github.com/MrNosferatu/Aria-Download-Manager/internal/pyx"
+	"github.com/MrNosferatu/Aria-Download-Manager/internal/state"
 )
 
 // Engine constants.
@@ -1264,10 +1265,10 @@ func linkState(dev *Device) string {
 }
 
 // Rows are the phone downloads as download rows.
-func (e *Engine) Rows() []map[string]any {
+func (e *Engine) Rows() []*state.Row {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	out := []map[string]any{}
+	out := []*state.Row{}
 	for _, id := range e.devOrder {
 		dev := e.devices[id]
 		if !dev.Paired {
@@ -1292,7 +1293,7 @@ func (e *Engine) Rows() []map[string]any {
 
 func intOf(v any) int64 { n, _ := pyx.Int(v); return n }
 
-func (e *Engine) row(dev *Device, jobID string, job map[string]any, link string) map[string]any {
+func (e *Engine) row(dev *Device, jobID string, job map[string]any, link string) *state.Row {
 	status := job["status"]
 	total := intOf(orAny(orAny(job["total"], job["size"]), int64(0)))
 	done := intOf(orAny(job["done"], int64(0)))
@@ -1337,17 +1338,17 @@ func (e *Engine) row(dev *Device, jobID string, job map[string]any, link string)
 	if copied != "" {
 		dir = filepath.Dir(copied)
 	}
-	var eta any
-	if speed != 0 {
-		eta = job["eta"]
+	var eta *int64
+	if v, ok := pyx.Int(job["eta"]); ok && speed != 0 {
+		eta = &v
 	}
 	numFiles := int64(len(pyx.L(job["files"])))
 	if numFiles == 0 {
 		numFiles = 1
 	}
-	var errCode, errMsg any
+	var errCode, errMsg *string
 	if status == "error" {
-		errCode, errMsg = errm["code"], errm["message"]
+		errCode, errMsg = strPtr(errm["code"]), strPtr(errm["message"])
 	}
 	addedBy, has := job["added_by"]
 	if !has {
@@ -1362,19 +1363,26 @@ func (e *Engine) row(dev *Device, jobID string, job map[string]any, link string)
 		mineV = e.Me.ID
 	}
 	_, copying := e.copies[jobID]
-	return map[string]any{
-		"gid": Prefix + jobID, "engine": EngineName, "status": rowStatus, "name": name,
-		"isMetadata": false, "total": total, "completed": done, "uploaded": int64(0), "progress": progress,
-		"downloadSpeed": speed, "uploadSpeed": int64(0), "connections": intOf(orAny(job["conns"], int64(0))),
-		"numSeeders": int64(0), "seeder": false, "dir": dir, "eta": eta, "numFiles": numFiles,
-		"numPieces": int64(0), "pieceLength": int64(0), "isTorrent": false, "infoHash": "",
-		"errorCode": errCode, "errorMessage": errMsg, "following": nil, "followedBy": []any{},
-		"path": copied, "firstUri": orNil(job["url"], ""),
-		"device": map[string]any{"id": dev.ID, "name": orStr(dev.Name, dev.ID), "link": link},
-		"remote": map[string]any{"stage": stage, "folder": orNil(job["folder"], ""), "path": orNil(job["path"], ""),
-			"kind": orAny(job["kind"], ""), "addedBy": addedBy, "mine": pyEq(mineV, e.Me.ID),
-			"copied": copied != "", "copying": copying, "canCopy": status == "done" && link == LAN},
+	return &state.Row{
+		GID: Prefix + jobID, Engine: EngineName, Status: rowStatus, Name: name,
+		Total: total, Completed: done, Progress: progress,
+		DownloadSpeed: speed, Connections: intOf(orAny(job["conns"], int64(0))),
+		Dir: dir, ETA: eta, NumFiles: int(numFiles),
+		ErrorCode: errCode, ErrorMessage: errMsg, FollowedBy: []string{},
+		Path: copied, FirstURI: pyx.StrOr(job["url"], ""),
+		Device: &state.RemoteDevice{ID: dev.ID, Name: orStr(dev.Name, dev.ID), Link: link},
+		Job: &state.RemoteJob{Stage: stage, Folder: pyx.StrOr(job["folder"], ""), Path: pyx.StrOr(job["path"], ""),
+			Kind: pyx.StrOr(orAny(job["kind"], ""), ""), AddedBy: pyx.StrOr(addedBy, ""), Mine: pyEq(mineV, e.Me.ID),
+			Copied: copied != "", Copying: copying, CanCopy: status == "done" && link == LAN},
 	}
+}
+
+func strPtr(v any) *string {
+	if v == nil {
+		return nil
+	}
+	s := pyx.Str(v)
+	return &s
 }
 
 // Detail of one phone download, shaped like aria2's.
@@ -1393,15 +1401,16 @@ func (e *Engine) Detail(gid string) (map[string]any, error) {
 	}
 	row := e.row(dev, jobID, job, linkState(dev))
 	uris := []any{}
-	if pyx.Truthy(row["firstUri"]) {
-		uris = append(uris, map[string]any{"uri": row["firstUri"], "status": "used"})
+	if row.FirstURI != "" {
+		uris = append(uris, map[string]any{"uri": row.FirstURI, "status": "used"})
 	}
-	rem := pyx.CopyShallow(row["remote"].(map[string]any))
-	rem["device"] = row["device"]
-	rem["job"] = job
+	rj := row.Job
+	rem := map[string]any{"stage": rj.Stage, "folder": rj.Folder, "path": rj.Path, "kind": rj.Kind,
+		"addedBy": rj.AddedBy, "mine": rj.Mine, "copied": rj.Copied, "copying": rj.Copying, "canCopy": rj.CanCopy,
+		"device": row.Device, "job": job}
 	return map[string]any{
-		"status": map[string]any{"gid": gid, "status": row["status"], "totalLength": pyx.Str(row["total"]),
-			"completedLength": pyx.Str(row["completed"]), "dir": row["dir"]},
+		"status": map[string]any{"gid": gid, "status": row.Status, "totalLength": pyx.Str(row.Total),
+			"completedLength": pyx.Str(row.Completed), "dir": row.Dir},
 		"files": []any{}, "uris": uris, "options": map[string]any{}, "servers": []any{}, "peers": []any{},
 		"pieceMap": "", "remote": rem,
 	}, nil

@@ -21,6 +21,7 @@ import (
 
 	"github.com/MrNosferatu/Aria-Download-Manager/internal/config"
 	"github.com/MrNosferatu/Aria-Download-Manager/internal/pyx"
+	"github.com/MrNosferatu/Aria-Download-Manager/internal/state"
 )
 
 // The pseudo-option a front-end sends with a download: auto, on or off.
@@ -374,8 +375,8 @@ func (v *Vpn) Learn(rpc OptionGetter, gids []string) {
 func (v *Vpn) Observe(snapshot map[string]any, rpc OptionGetter) {
 	live := map[string]bool{}
 	var order []string
-	for _, d := range pyx.L(snapshot["downloads"]) {
-		if g := pyx.StrOr(pyx.M(d)["gid"], ""); g != "" && !live[g] {
+	for _, d := range state.Rows(snapshot) {
+		if g := d.GID; g != "" && !live[g] {
 			live[g] = true
 			order = append(order, g)
 		}

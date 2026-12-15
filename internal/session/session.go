@@ -35,25 +35,24 @@ func IsQB(gid string) bool { return strings.HasPrefix(gid, QBPrefix) }
 // HashOf a qBittorrent gid.
 func HashOf(gid string) string { return strings.ToLower(strings.TrimPrefix(gid, QBPrefix)) }
 
-func live(s any) bool  { return s == "active" || s == "waiting" }
-func final(s any) bool { return s == "complete" || s == "error" || s == "removed" }
+func live(s any) bool { return s == "active" || s == "waiting" }
 
 // KindOf is "torrent" for a torrent or magnet (either engine), else "direct".
-func KindOf(row map[string]any) string {
-	if e, ok := row["engine"]; ok && e != "aria2" {
+func KindOf(row *state.Row) string {
+	if row.Engine != state.EngineAria2 {
 		return "torrent"
 	}
-	if pyx.Truthy(row["isTorrent"]) || pyx.Truthy(row["isMetadata"]) {
+	if row.IsTorrent || row.IsMetadata {
 		return "torrent"
 	}
-	if strings.HasPrefix(strings.ToLower(pyx.StrOr(row["firstUri"], "")), "magnet:") {
+	if strings.HasPrefix(strings.ToLower(row.FirstURI), "magnet:") {
 		return "torrent"
 	}
 	return "direct"
 }
 
 // Matches a row against a kind.
-func Matches(row map[string]any, kind string) bool {
+func Matches(row *state.Row, kind string) bool {
 	return kind == "" || kind == "all" || KindOf(row) == kind
 }
 
@@ -223,7 +222,7 @@ func (s *Session) halt(ctx context.Context, gid string) bool {
 }
 
 // Pause halts every running and queued download; how many were held.
-func (s *Session) Pause(ctx context.Context, rows []map[string]any) int {
+func (s *Session) Pause(ctx context.Context, rows []*state.Row) int {
 	s.mu.Lock()
 	if !s.paused {
 		s.paused = true
@@ -232,13 +231,13 @@ func (s *Session) Pause(ctx context.Context, rows []map[string]any) int {
 	s.mu.Unlock()
 	count := 0
 	for _, row := range rows {
-		gid := pyx.S(row["gid"])
-		if gid == "" || !live(row["status"]) || s.IsHeld(gid) {
+		gid := row.GID
+		if gid == "" || !live(row.Status) || s.IsHeld(gid) {
 			continue
 		}
 		if s.halt(ctx, gid) {
 			s.mu.Lock()
-			s.addHeld(gid, pyx.Str(row["status"]))
+			s.addHeld(gid, row.Status)
 			s.mu.Unlock()
 			count++
 		}
@@ -280,14 +279,14 @@ func (s *Session) Resume(ctx context.Context) int {
 // Enforce keeps the session halted, then shows held downloads as they were.
 // qbSeen: qBittorrent's rows are present this tick (when it is not answering
 // its held torrents are kept).
-func (s *Session) Enforce(ctx context.Context, rows []map[string]any, qbSeen bool) {
+func (s *Session) Enforce(ctx context.Context, rows []*state.Row, qbSeen bool) {
 	if !s.Paused() {
 		return
 	}
-	byGID := map[string]map[string]any{}
+	byGID := map[string]*state.Row{}
 	var order []string
 	for _, row := range rows {
-		if g := pyx.S(row["gid"]); g != "" {
+		if g := row.GID; g != "" {
 			if _, dup := byGID[g]; !dup {
 				order = append(order, g)
 			}
@@ -304,7 +303,7 @@ func (s *Session) Enforce(ctx context.Context, rows []map[string]any, qbSeen boo
 			}
 			s.delHeld(gid) // removed meanwhile
 			changed = true
-		} else if row["status"] == "error" || (final(row["status"]) && !IsQB(gid)) {
+		} else if row.Is(state.StatusError) || (row.Final() && !IsQB(gid)) {
 			// A stopped seeding torrent reads as complete in qBittorrent: that
 			// one is held all the same, to share again on resume.
 			s.delHeld(gid)
@@ -314,7 +313,7 @@ func (s *Session) Enforce(ctx context.Context, rows []map[string]any, qbSeen boo
 	s.mu.Unlock()
 	for _, gid := range order {
 		row := byGID[gid]
-		if !live(row["status"]) {
+		if !live(row.Status) {
 			continue
 		}
 		// Running although the session is paused: halt it, and start it
@@ -322,7 +321,7 @@ func (s *Session) Enforce(ctx context.Context, rows []map[string]any, qbSeen boo
 		if s.halt(ctx, gid) {
 			s.mu.Lock()
 			if _, ok := s.held[gid]; !ok {
-				s.addHeld(gid, pyx.Str(row["status"]))
+				s.addHeld(gid, row.Status)
 				changed = true
 			}
 			s.mu.Unlock()
@@ -338,14 +337,11 @@ func (s *Session) Enforce(ctx context.Context, rows []map[string]any, qbSeen boo
 		if row == nil {
 			continue
 		}
-		row["status"] = status
-		row["sessionHeld"] = true
-		row["downloadSpeed"] = int64(0)
-		row["uploadSpeed"] = int64(0)
-		row["speed"] = int64(0)
-		row["measuredSpeed"] = int64(0)
-		row["eta"] = nil
-		row["connections"] = int64(0)
+		row.Status = status
+		row.SessionHeld = true
+		row.DownloadSpeed, row.UploadSpeed, row.Speed, row.Connections = 0, 0, 0, 0
+		row.Measured, row.MeasuredSpeed = true, state.Ptr(int64(0))
+		row.ETA = nil
 	}
 }
 

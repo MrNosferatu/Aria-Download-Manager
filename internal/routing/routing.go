@@ -375,7 +375,10 @@ func (r *Router) Observe(snapshot map[string]any) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	for _, row := range state.Rows(snapshot) {
-		parent := pyx.S(row["following"])
+		parent := ""
+		if row.Following != nil {
+			parent = *row.Following
+		}
 		if parent == "" {
 			continue
 		}
@@ -384,21 +387,17 @@ func (r *Router) Observe(snapshot map[string]any) {
 			continue
 		}
 		delete(r.expected, parent)
-		if pyx.Truthy(row["completed"]) {
+		if row.Completed != 0 {
 			continue // already downloading; leave it alone
 		}
-		go r.place(pyx.CopyShallow(row), resume)
+		go r.place(row.Copy(), resume)
 	}
 }
 
-func (r *Router) place(row map[string]any, resume bool) {
+func (r *Router) place(row *state.Row, resume bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*r.rpc.Timeout)
 	defer cancel()
-	gid := pyx.Str(row["gid"])
-	name := gid
-	if v, ok := row["name"]; ok {
-		name = pyx.Str(v)
-	}
+	gid, name := row.GID, row.Name
 	err := func() error {
 		files, err := r.rpc.Call(ctx, "aria2.getFiles", gid)
 		if err != nil {
@@ -417,12 +416,12 @@ func (r *Router) place(row map[string]any, resume bool) {
 			}
 			category = r.CategoryOf(best)
 		} else {
-			category = r.CategoryOf(pyx.StrOr(row["name"], ""))
+			category = r.CategoryOf(row.Name)
 		}
 		if _, err := r.rpc.ChangeOption(ctx, gid, map[string]any{"dir": r.FolderFor(category, "")}); err != nil {
 			return err
 		}
-		if resume && row["status"] == "paused" {
+		if resume && row.Is(state.StatusPaused) {
 			if _, err := r.rpc.Unpause(ctx, gid); err != nil {
 				return err
 			}

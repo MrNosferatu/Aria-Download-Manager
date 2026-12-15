@@ -17,11 +17,11 @@ type busyFlag struct{ busy atomic.Bool }
 
 func (b *busyFlag) Busy() bool { return b.busy.Load() }
 
-func row(gid, name, status string, seeder bool) map[string]any {
-	return map[string]any{"gid": gid, "name": name, "status": status, "seeder": seeder}
+func row(gid, name, status string, seeder bool) *state.Row {
+	return &state.Row{GID: gid, Name: name, Status: status, Seeder: seeder, Engine: state.EngineAria2}
 }
 
-func snap(rows ...map[string]any) map[string]any { return map[string]any{"downloads": rows} }
+func snap(rows ...*state.Row) map[string]any { return map[string]any{"downloads": rows} }
 
 func TestAfterAll(t *testing.T) {
 	check := func(name string, ok bool, detail ...any) {

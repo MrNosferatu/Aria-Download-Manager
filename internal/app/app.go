@@ -207,9 +207,9 @@ func expandUser(p string) string {
 func (a *App) forgetMetadata(snapshot map[string]any) {
 	live := map[string]bool{}
 	for _, row := range state.Rows(snapshot) {
-		gid := pyx.StrOr(row["gid"], "")
+		gid := row.GID
 		live[gid] = true
-		if !(pyx.Truthy(row["isMetadata"]) && row["status"] == "complete") || !pyx.Truthy(row["followedBy"]) {
+		if !(row.IsMetadata && row.Is(state.StatusComplete)) || len(row.FollowedBy) == 0 {
 			continue
 		}
 		a.mu.Lock()
@@ -243,18 +243,18 @@ func (a *App) forgetMetadata(snapshot map[string]any) {
 func (a *App) catchPages(snapshot map[string]any) {
 	live := map[string]bool{}
 	for _, row := range state.Rows(snapshot) {
-		gid := pyx.StrOr(row["gid"], "")
+		gid := row.GID
 		live[gid] = true
 		a.mu.Lock()
 		seen := a.sniffed[gid]
 		a.mu.Unlock()
-		if seen || pyx.Truthy(row["isTorrent"]) || pyx.Truthy(row["isMetadata"]) {
+		if seen || row.IsTorrent || row.IsMetadata {
 			continue
 		}
-		if (row["status"] != "active" && row["status"] != "complete") || !pyx.Truthy(row["completed"]) {
+		if (!row.Is(state.StatusActive) && !row.Is(state.StatusComplete)) || row.Completed == 0 {
 			continue
 		}
-		path := pyx.StrOr(row["path"], "")
+		path := row.Path
 		if !files.ExpectsBinary(path) {
 			a.mu.Lock()
 			a.sniffed[gid] = true
@@ -281,19 +281,19 @@ func (a *App) catchPages(snapshot map[string]any) {
 	a.mu.Unlock()
 }
 
-func (a *App) dropPage(row map[string]any) {
-	gid, path := pyx.Str(row["gid"]), pyx.Str(row["path"])
+func (a *App) dropPage(row *state.Row) {
+	gid, path := row.GID, row.Path
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	_ = a.removeFromAria2(ctx, gid, true, true)
-	root := pyx.StrOr(row["dir"], "")
+	root := row.Dir
 	if root == "" {
 		root = filepath.Dir(path)
 	}
 	files.Delete([]string{path}, []string{root})
 	a.Event("error", filepath.Base(path)+": the site sent a web page instead of the file "+
 		"(usually a captcha, a login or a one-time link). Download it in the browser.",
-		map[string]any{"gid": gid, "url": pyx.StrOr(row["firstUri"], "")})
+		map[string]any{"gid": gid, "url": row.FirstURI})
 }
 
 // OnStart / OnStop add lifecycle steps (run in order; stops in reverse).

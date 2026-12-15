@@ -17,17 +17,17 @@ type fakeFinisher struct {
 	calls []string
 }
 
-func (f *fakeFinisher) Extract(_ context.Context, dl map[string]any, del bool, pending []string) (string, error) {
+func (f *fakeFinisher) Extract(_ context.Context, dl *state.Row, del bool, pending []string) (string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.calls = append(f.calls, fmt.Sprintf("extract %v %v %v", dl["name"], del, pending))
+	f.calls = append(f.calls, fmt.Sprintf("extract %v %v %v", dl.Name, del, pending))
 	return "extracted", nil
 }
 
-func (f *fakeFinisher) Run(_ context.Context, dl map[string]any, command string) (string, error) {
+func (f *fakeFinisher) Run(_ context.Context, dl *state.Row, command string) (string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.calls = append(f.calls, fmt.Sprintf("run %v %s", dl["name"], command))
+	f.calls = append(f.calls, fmt.Sprintf("run %v %s", dl.Name, command))
 	return "done", nil
 }
 
@@ -37,7 +37,7 @@ func (f *fakeFinisher) list() []string {
 	return slices.Clone(f.calls)
 }
 
-func frow(gid, name, status string, kw ...any) map[string]any {
+func frow(gid, name, status string, kw ...any) *state.Row {
 	progress := 10.0
 	if status == "complete" {
 		progress = 100.0
@@ -47,7 +47,7 @@ func frow(gid, name, status string, kw ...any) map[string]any {
 	for i := 0; i+1 < len(kw); i += 2 {
 		r[kw[i].(string)] = kw[i+1]
 	}
-	return r
+	return state.FromMap(r)
 }
 
 func TestFinishRules(t *testing.T) {
@@ -74,7 +74,7 @@ func TestFinishRules(t *testing.T) {
 	}
 	e.Sleep = time.Sleep
 	ctx := context.Background()
-	tick := func(ts int, rows ...map[string]any) {
+	tick := func(ts int, rows ...*state.Row) {
 		e.Evaluate(ctx, map[string]any{"ts": float64(ts), "downloads": rows}, 1)
 		time.Sleep(50 * time.Millisecond)
 	}

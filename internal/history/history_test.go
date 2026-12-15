@@ -30,7 +30,16 @@ func newHistory(t *testing.T, dir string) *History {
 	return New(cfg)
 }
 
-func snap(rows ...map[string]any) map[string]any { return map[string]any{"downloads": rows} }
+func snap(rows ...any) map[string]any {
+	out := []*state.Row{}
+	for _, r := range rows {
+		if m, ok := r.(map[string]any); ok {
+			r = state.FromMap(m)
+		}
+		out = append(out, r.(*state.Row))
+	}
+	return map[string]any{"downloads": out}
+}
 
 func TestHistory(t *testing.T) {
 	dir := t.TempDir()
