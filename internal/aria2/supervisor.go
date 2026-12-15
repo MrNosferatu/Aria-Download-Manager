@@ -696,3 +696,6 @@ func (s *Supervisor) Restart() error {
 	s.mu.Unlock()
 	return s.Start()
 }
+
+// SetLastError records why aria2c is unavailable, for the status.
+func (s *Supervisor) SetLastError(msg string) { s.mu.Lock(); s.lastError = msg; s.mu.Unlock() }

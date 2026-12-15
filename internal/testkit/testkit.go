@@ -20,6 +20,7 @@ import (
 
 	"github.com/MrNosferatu/Aria-Download-Manager/internal/app"
 	"github.com/MrNosferatu/Aria-Download-Manager/internal/config"
+	"github.com/MrNosferatu/Aria-Download-Manager/internal/pyx"
 	"github.com/MrNosferatu/Aria-Download-Manager/internal/web"
 )
 
@@ -335,3 +336,6 @@ func Dump(v any) string {
 	}
 	return string(raw)
 }
+
+// Truthy as Python reads a value.
+func Truthy(v any) bool { return pyx.Truthy(v) }

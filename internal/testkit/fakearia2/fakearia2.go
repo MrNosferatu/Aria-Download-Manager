@@ -855,11 +855,14 @@ func Serve(secret string, seed bool) (*Fake, error) {
 // EnvAria2c, set to "1", makes a binary that calls MaybeRunAria2c act as aria2c.
 const EnvAria2c = "ADM_FAKE_ARIA2C"
 
-// MaybeRunAria2c: when EnvAria2c is set, act as an aria2c stand-in (honours
-// --rpc-listen-port / --rpc-secret, exits on aria2.shutdown) and exit.
-// Call it first thing in TestMain.
+// ShimName: a binary started under this name (a symlink) acts as aria2c too.
+const ShimName = "fake_aria2c"
+
+// MaybeRunAria2c: when EnvAria2c is set or the binary runs as ShimName, act
+// as an aria2c stand-in (honours --rpc-listen-port / --rpc-secret, exits on
+// aria2.shutdown) and exit. Call it first thing in TestMain.
 func MaybeRunAria2c() {
-	if os.Getenv(EnvAria2c) != "1" {
+	if os.Getenv(EnvAria2c) != "1" && filepath.Base(os.Args[0]) != ShimName {
 		return
 	}
 	port, secret := 6800, ""

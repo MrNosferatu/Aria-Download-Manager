@@ -308,6 +308,7 @@ func (a *App) Start(ctx context.Context) error {
 	}
 	a.Event("info", "Aria Download Manager "+Version+" starting", nil)
 	if err := a.Supervisor.Start(); err != nil {
+		a.Supervisor.SetLastError(err.Error())
 		a.Event("error", "aria2c unavailable: "+err.Error(), nil)
 	}
 	// Say whether aria2c came up now, not after the first poll.

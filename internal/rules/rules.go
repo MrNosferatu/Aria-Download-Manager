@@ -790,3 +790,8 @@ func (e *Engine) PublicState() map[string]any {
 
 // Restart re-adds a download from its URIs (the Retry button); says what it did.
 func (e *Engine) Restart(ctx context.Context, gid string) (string, error) { return e.restart(ctx, gid) }
+
+// Dispatch runs one action on a download now, as rule would.
+func (e *Engine) Dispatch(ctx context.Context, rule map[string]any, action string, dl map[string]any) (string, error) {
+	return e.dispatch(ctx, rule, action, dl)
+}

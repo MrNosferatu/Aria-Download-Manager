@@ -21,6 +21,7 @@ import (
 
 func TestMain(m *testing.M) {
 	fakearia2.MaybeRunAria2c()
+	testkit.MaybeRunManager()
 	os.Exit(m.Run())
 }
 
