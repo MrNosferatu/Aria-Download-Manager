@@ -215,7 +215,9 @@ type item struct {
 	start, end int
 }
 
-func dictItems(data []byte) ([]item, error) {
+// dictItems lists a bencoded dict's entries, lazily like a generator:
+// stop (returning true) and what follows is never read.
+func dictItems(data []byte, stop func(item) bool) ([]item, error) {
 	if len(data) == 0 || data[0] != 'd' {
 		return nil, errors.New("not a dictionary")
 	}
@@ -243,13 +245,16 @@ func dictItems(data []byte) ([]item, error) {
 			return nil, err
 		}
 		out = append(out, item{key, i, end})
+		if stop != nil && stop(out[len(out)-1]) {
+			return out, nil
+		}
 		i = end
 	}
 }
 
 // TorrentHash is a .torrent's info hash the way qBittorrent reports it.
 func TorrentHash(data []byte) (string, error) {
-	items, err := dictItems(data)
+	items, err := dictItems(data, func(it item) bool { return it.key == "info" })
 	if err != nil {
 		return "", err
 	}
@@ -258,7 +263,7 @@ func TorrentHash(data []byte) (string, error) {
 			continue
 		}
 		info := data[it.start:it.end]
-		keys, err := dictItems(info)
+		keys, err := dictItems(info, nil)
 		if err != nil {
 			return "", err
 		}

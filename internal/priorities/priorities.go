@@ -217,7 +217,7 @@ func (p *FilePriorities) Set(ctx context.Context, gid string, levels map[string]
 		}
 	}
 	if !anyWanted {
-		return nil, errors.New("pick at least one file to download")
+		return nil, ErrNothingWanted
 	}
 	p.mu.Lock()
 	_, ok := p.entries[gid]
@@ -413,4 +413,17 @@ func (p *FilePriorities) enforceQuietly(gid string) {
 	p.mu.Lock()
 	delete(p.busy, gid)
 	p.mu.Unlock()
+}
+
+// ErrNothingWanted: every file skipped (400 at the API).
+var ErrNothingWanted = errors.New("pick at least one file to download")
+
+// Forget drops a torrent's priorities (a plain selection replaced them).
+func (p *FilePriorities) Forget(gid string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if _, ok := p.entries[gid]; ok {
+		delete(p.entries, gid)
+		p.dirty = true
+	}
 }

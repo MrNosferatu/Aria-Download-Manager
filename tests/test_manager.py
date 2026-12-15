@@ -203,6 +203,9 @@ def test_units() -> None:
 async def test_e2e(tmp_dir: Path) -> None:
     rpc_port = free_port()
     httpd, fake = serve(rpc_port, secret="test-secret")
+    # Two slots until the queue has been looked at: queued.zip stays queued
+    # however fast the manager starts and takes its first look.
+    fake.global_options["max-concurrent-downloads"] = "2"
 
     config_path = tmp_dir / "config.yaml"
     config_path.write_text(yaml.safe_dump({
@@ -265,6 +268,7 @@ async def test_e2e(tmp_dir: Path) -> None:
               await wait_for(lambda: _download_progressing(http, base, "movie.mkv"), 8))
         check("queue position exposed",
               any(d.get("queuePosition") == 0 for d in state["downloads"] if d["status"] == "waiting"))
+        fake.global_options["max-concurrent-downloads"] = "5"
 
         status, before = await get("/api/config")
         check("config is readable", status == 200 and "aria2" in before)

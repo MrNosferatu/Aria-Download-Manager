@@ -567,10 +567,10 @@ func (e *Engine) SetQueueLimits(ctx context.Context, options map[string]any) (ma
 		}
 		n, err := strconv.ParseInt(strings.TrimSpace(pyx.Str(v)), 10, 64)
 		if err != nil {
-			return nil, fmt.Errorf("%s: not a whole number: %s", q.Key, pyRepr(v))
+			return nil, &ValueError{fmt.Sprintf("%s: not a whole number: %s", q.Key, pyRepr(v))}
 		}
 		if n < 0 {
-			return nil, fmt.Errorf("%s: must be 0 (unlimited) or more", q.Key)
+			return nil, &ValueError{fmt.Sprintf("%s: must be 0 (unlimited) or more", q.Key)}
 		}
 		taken[q.Name] = n
 		out[q.Key] = strconv.FormatInt(n, 10)

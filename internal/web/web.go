@@ -646,3 +646,58 @@ func (q *Query) Bool(name string, def bool) bool {
 	}
 	return out
 }
+
+// OptDictList is `list[dict[str, Any]] | None = None`: nil when absent or null.
+func (b *Body) OptDictList(name string) []map[string]any {
+	v, ok := b.data[name]
+	if !ok || v == nil {
+		return nil
+	}
+	l, ok := v.([]any)
+	if !ok {
+		b.fail("list_type", name, "Input should be a valid list", v)
+		return nil
+	}
+	out := make([]map[string]any, 0, len(l))
+	for i, item := range l {
+		m, ok := item.(map[string]any)
+		if !ok {
+			b.failAt("dict_type", []any{name, i}, "Input should be a valid dictionary", item)
+			continue
+		}
+		out = append(out, m)
+	}
+	return out
+}
+
+// OptStrListDict is `dict[str, list[str]] | None = None`: nil when absent or null.
+func (b *Body) OptStrListDict(name string) map[string][]string {
+	v, ok := b.data[name]
+	if !ok || v == nil {
+		return nil
+	}
+	m, ok := v.(map[string]any)
+	if !ok {
+		b.fail("dict_type", name, "Input should be a valid dictionary", v)
+		return nil
+	}
+	out := map[string][]string{}
+	for k, item := range m {
+		l, ok := item.([]any)
+		if !ok {
+			b.failAt("list_type", []any{name, k}, "Input should be a valid list", item)
+			continue
+		}
+		strs := make([]string, 0, len(l))
+		for i, s := range l {
+			str, ok := s.(string)
+			if !ok {
+				b.failAt("string_type", []any{name, k, i}, "Input should be a valid string", s)
+				continue
+			}
+			strs = append(strs, str)
+		}
+		out[k] = strs
+	}
+	return out
+}

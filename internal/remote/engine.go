@@ -1523,3 +1523,16 @@ func torrentTop(final, file string) string {
 	}
 	return top
 }
+
+// PairedIDs are the paired phones' ids, in pairing order.
+func (e *Engine) PairedIDs() []string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	var out []string
+	for _, id := range e.devOrder {
+		if e.devices[id].Paired {
+			out = append(out, id)
+		}
+	}
+	return out
+}

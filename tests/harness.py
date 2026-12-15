@@ -11,6 +11,7 @@ import asyncio
 import contextlib
 import itertools
 import json
+import os
 import socket
 import time
 
@@ -112,19 +113,69 @@ class IPCSession:
         return self._request("DELETE", path, timeout=timeout)
 
 
+#: The Go manager to test instead of the Python one (a path to its binary).
+GO_BIN = os.environ.get("ADM_GO_BIN", "")
+
+
+def _carry_defaults(path) -> None:
+    """A suite that changed the Python defaults in memory (torrents on aria2)
+    tells the Go manager through its config file instead."""
+    import yaml
+    from aria_download_manager.config import DEFAULTS
+
+    data = yaml.safe_load(path.read_text(encoding="utf-8")) if path.is_file() else {}
+    data = data or {}
+    torrent = data.setdefault("torrent", {})
+    if "engine" not in torrent and DEFAULTS["torrent"].get("engine", "auto") != "auto":
+        torrent["engine"] = DEFAULTS["torrent"]["engine"]
+        path.write_text(yaml.safe_dump(data), encoding="utf-8")
+
+
 class ManagerRunner:
-    """Runs an app the way `python -m aria_download_manager` does, inside a test."""
+    """Runs an app the way `python -m aria_download_manager` does, inside a test.
+
+    With ADM_GO_BIN set, the Go binary runs on the same config instead."""
 
     def __init__(self, app):
-        from aria_download_manager.api import run
-
         self.app = app
         self.started = False
         self._stop = asyncio.Event()
-        self._run = run
+        if not GO_BIN:
+            from aria_download_manager.api import run
+
+            self._run = run
 
     async def serve(self) -> None:
-        await self._run(self.app, self._stop, started=lambda: setattr(self, "started", True))
+        if not GO_BIN:
+            await self._run(self.app, self._stop, started=lambda: setattr(self, "started", True))
+            return
+        cfg = self.app.state.cfg
+        sock = str(cfg.get("server.socket"))
+        _carry_defaults(cfg.path)
+        from aria_download_manager.config import DEFAULT_STATE_DIR
+
+        # The suites read the state the Python module placed at import time.
+        env = {**os.environ, "XDG_DATA_HOME": str(DEFAULT_STATE_DIR.parent)}
+        proc = await asyncio.create_subprocess_exec(GO_BIN, "--config", str(cfg.path), env=env)
+        try:
+            while proc.returncode is None and not self._stop.is_set():
+                if not self.started:
+                    try:
+                        _, writer = await asyncio.open_unix_connection(sock)
+                        writer.close()
+                        self.started = True
+                    except OSError:
+                        pass
+                with contextlib.suppress(asyncio.TimeoutError):
+                    await asyncio.wait_for(self._stop.wait(), 0.1)
+        finally:
+            if proc.returncode is None:
+                proc.terminate()
+                try:
+                    await asyncio.wait_for(proc.wait(), 10)
+                except asyncio.TimeoutError:
+                    proc.kill()
+                    await proc.wait()
 
     def stop(self) -> None:
         self._stop.set()

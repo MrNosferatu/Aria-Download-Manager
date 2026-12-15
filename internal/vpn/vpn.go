@@ -643,3 +643,13 @@ func (v *Vpn) Reload() {
 	v.mu.Unlock()
 	v.Start()
 }
+
+// SetRouted records one download's own choice (through the VPN or not).
+func (v *Vpn) SetRouted(gid string, on bool) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if v.routed == nil {
+		v.routed = map[string]bool{}
+	}
+	v.routed[gid] = on
+}

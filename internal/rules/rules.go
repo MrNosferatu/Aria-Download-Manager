@@ -787,3 +787,6 @@ func (e *Engine) PublicState() map[string]any {
 	e.mu.Unlock()
 	return map[string]any{"enabled": e.Enabled(), "downloads": downloads}
 }
+
+// Restart re-adds a download from its URIs (the Retry button); says what it did.
+func (e *Engine) Restart(ctx context.Context, gid string) (string, error) { return e.restart(ctx, gid) }

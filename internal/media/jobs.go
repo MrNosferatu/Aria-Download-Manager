@@ -444,3 +444,10 @@ func (s *Jobs) PublicState() map[string]any {
 	}
 	return map[string]any{"available": FFmpegPath() != "", "jobs": jobs, "active": active}
 }
+
+// AsDict is the job as the API shows it.
+func (s *Jobs) AsDict(j *Job) map[string]any {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return j.asDict()
+}
