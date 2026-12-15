@@ -3,7 +3,7 @@ import qs.Common
 import qs.Widgets
 
 //: The last minute before the one-off shut down or suspend (the manager's
-//: afterall.py), counted down second by second between the state's frames,
+//: internal/afterall), counted down second by second between the state's frames,
 //: with Cancel. Shown in the popout and the window while it counts.
 Rectangle {
     id: banner

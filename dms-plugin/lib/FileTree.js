@@ -1,7 +1,7 @@
 /* A torrent's files as a folder tree, the way qBittorrent shows them.
 
    Shared word for word by the extension (download dialog, manager page) and the
-   DankBar plugin (dms-plugin/lib/FileTree.js; tests/test_filetree.py keeps the
+   DankBar plugin (dms-plugin/lib/FileTree.js; internal/app/filetree_test.go keeps the
    two identical). Plain functions and no globals beyond them, so it loads as a
    classic <script> in a browser and as a QML JavaScript import alike.
 

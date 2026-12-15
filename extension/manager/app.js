@@ -246,7 +246,7 @@ const TROUBLE = {
   host: {
     title: "The browser can't reach the helper",
     text: 'Register the native-messaging helper once, then restart the browser:',
-    cmd: 'python3 -m aria_download_manager --install-native-host',
+    cmd: 'bin/aria-download-manager --install-native-host',
   },
   manager: {
     title: "The manager isn't running",
@@ -695,7 +695,7 @@ function badgesFor(dl) {
 function metaFor(dl) {
   if (dl.engine === 'remote') return remoteMeta(dl);
   if (dl.status === 'error') return `<span class="err">${escapeHtml(dl.errorMessage || 'Failed')}</span>`;
-  // A finish action at work on it (the manager's finishing.py).
+  // A finish action at work on it (the manager's internal/finishing).
   const job = (S.state?.finishing || []).find((j) => j.gid === dl.gid && j.status === 'running');
   if (job) return `${job.action === 'extract' ? 'Extracting' : 'Running command'} · ${escapeHtml(job.what)}`;
   // Held by the session pause: shown as it was, said plainly that it waits.
@@ -1937,7 +1937,7 @@ async function loadPhoneSettings() {
   } catch { /* an older manager: the section just shows the devices */ }
 }
 
-//: Pairing from a QR code this computer shows (remote/join.py): shown,
+//: Pairing from a QR code this computer shows (internal/remote/join.go): shown,
 //: then watched each second until the phone has paired, or it ran out.
 let qrTimer = null;
 
@@ -2743,7 +2743,7 @@ async function saveRouting() {
 
 /* ------------------------------------------------- when downloads finish */
 // Shut down or suspend once the downloads are done: a one-off the manager
-// keeps (afterall.py). The button wears it while it is set; the banner counts
+// keeps (internal/afterall). The button wears it while it is set; the banner counts
 // its last minute down, second by second between the state's frames.
 const AFTER_WORDS = { shutdown: ['Shut down', 'Shutting down'], suspend: ['Suspend', 'Suspending'] };
 let afterTick = 0;
@@ -2787,7 +2787,7 @@ function renderSession() {
   }
 }
 
-//: Slow mode (the manager's slowmode.py): one cap on every download.
+//: Slow mode (the manager's internal/modes): one cap on every download.
 function renderSlow() {
   const slow = S.state?.slowMode;
   const btn = $('#btn-slow');
@@ -3250,7 +3250,7 @@ const RESUMES = new Set(['pause_resume', 'force_pause_resume']);
 // The editor's choices (board 2), worded as the DankBar's (dms-plugin/lib/Rules.js).
 const RULE_STATUSES = [['active', 'Active'], ['waiting', 'Queued'], ['paused', 'Paused']];
 const RULE_ACTIONS = ['pause_resume', 'force_pause_resume', 'restart', 'set_option', 'stop', 'log_only'];
-// An action that fires when a download finishes (the manager's finishing.py).
+// An action that fires when a download finishes (the manager's internal/finishing).
 const FINISH_ACTIONS = ['extract', 'run', 'log_only'];
 const isFinishRule = (rule) => rule?.when?.event === 'finished';
 // The file types a finish rule can be limited to, by the sorting lists.

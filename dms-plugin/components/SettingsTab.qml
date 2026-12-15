@@ -249,7 +249,7 @@ Item {
         onTriggered: tab.loadPhone()
     }
 
-    //: Pairing from a QR code this computer shows (remote/join.py): shown,
+    //: Pairing from a QR code this computer shows (internal/remote/join.go): shown,
     //: then watched each second until the phone has paired, or it ran out.
     property var phoneJoin: ({})
     readonly property bool phoneQrShown: phoneJoin.state === "waiting" || phoneJoin.state === "pairing"
@@ -587,7 +587,7 @@ Item {
         }
     }
 
-    //: The download-only VPN (the manager's vpn.py), held here while it is
+    //: The download-only VPN (the manager's internal/vpn), held here while it is
     //: edited and saved with everything else; its status line is live.
     readonly property string home: Quickshell.env("HOME") || ""
     property bool vpnEnabled: false

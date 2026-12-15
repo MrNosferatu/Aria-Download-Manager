@@ -10,7 +10,7 @@ server:
   # Nothing listens on the network, so an in-browser VPN or proxy cannot get in
   # the way. Mode 0600: this user only.
   # Blank = $XDG_RUNTIME_DIR/aria-download-manager.sock. After changing it, re-run
-  #   python3 -m aria_download_manager --install-native-host
+  #   bin/aria-download-manager --install-native-host
   socket: ""
 
 # How often the manager polls aria2 (seconds). This is also the tick rate of the
@@ -211,7 +211,7 @@ vpn:
 
 # ---------------------------------------------------------------------------
 # Sort downloads into subfolders of the download folder by what they are.
-# Manager-side (see routing.py): aria2 itself has one folder. The folder is
+# Manager-side (internal/routing): aria2 itself has one folder. The folder is
 # picked before the download starts, from the URL's filename, or a .torrent's
 # largest file; a magnet's torrent waits paused for the moment its metadata
 # takes to arrive. A folder chosen in the Add dialog always wins. A blank

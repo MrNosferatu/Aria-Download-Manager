@@ -6,12 +6,19 @@ The relay only routes encrypted envelopes; it cannot read jobs or cookies.
 
 ## Install
 
+One static binary, `adm-relay`. Build it from the checkout (Go 1.24+), for
+the VPS's architecture:
+
 ```bash
-sudo mkdir -p /opt/adm-relay
-sudo cp adm_relay.py requirements.txt /opt/adm-relay/
-sudo python3 -m venv /opt/adm-relay/.venv
-sudo /opt/adm-relay/.venv/bin/pip install -r /opt/adm-relay/requirements.txt
-sudo cp adm-relay.service /etc/systemd/system/
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o adm-relay ./cmd/adm-relay
+```
+
+or take `adm-relay-linux-amd64` / `-arm64` from a `manager-v*` release. Then,
+on the VPS:
+
+```bash
+sudo install -m 755 adm-relay /usr/local/bin/adm-relay
+sudo cp relay/adm-relay.service /etc/systemd/system/
 sudo systemctl enable --now adm-relay
 ```
 
@@ -45,5 +52,5 @@ Flags, or the environment variables in brackets:
 ## Test
 
 ```bash
-python3 tests/test_relay.py
+go test ./internal/relay/
 ```

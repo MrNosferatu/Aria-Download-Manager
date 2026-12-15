@@ -1,27 +1,8 @@
-# ---------------------------------------------------------------- Python
-__pycache__/
-*.py[cod]
-*$py.class
-*.so
-
-# Virtualenvs (run.sh picks up ./.venv automatically)
-.venv/
-venv/
-env/
-ENV/
-
-# Packaging / tooling caches
-build/
-dist/
-*.egg-info/
-.eggs/
-.pytest_cache/
-.mypy_cache/
-.ruff_cache/
-.tox/
-.coverage
-.coverage.*
-htmlcov/
+# ------------------------------------------------------------------- Go
+# The manager binary install.sh / run.sh build or download.
+/bin/
+/adm-relay
+/aria-download-manager
 
 # ------------------------------------------------- local config and state
 # config.example.yaml is the tracked template; config.yaml is yours. It holds

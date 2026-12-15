@@ -45,12 +45,12 @@ Singleton {
     property var events: []
 
     readonly property var downloads: (snapshot && snapshot.downloads) || []
-    //: The download-only VPN (vpn.py), live with every state frame: whether
+    //: The download-only VPN (internal/vpn), live with every state frame: whether
     //: it is on and connected, its server, sites, and which downloads use it.
     readonly property var vpn: (snapshot && snapshot.vpn) || ({})
-    //: Finish actions at work or just done (finishing.py): extracting, commands.
+    //: Finish actions at work or just done (internal/finishing): extracting, commands.
     readonly property var finishing: (snapshot && snapshot.finishing) || []
-    //: Shut down or suspend once the downloads finish (afterall.py): the
+    //: Shut down or suspend once the downloads finish (internal/afterall): the
     //: choice, and its countdown's end once everything is done.
     readonly property var afterAll: (snapshot && snapshot.afterAll) || ({})
     readonly property real afterAllDeadline: afterAll.deadline || 0
@@ -66,7 +66,7 @@ Singleton {
                  "action": action
              }, action === "shutdown" ? "Will shut down when downloads finish" : (action === "suspend" ? "Will suspend when downloads finish" : "Cancelled: nothing happens when downloads finish"))
     }
-    //: The session pause (session.py): every transfer halted, each download
+    //: The session pause (internal/session): every transfer halted, each download
     //: kept as it was, until the session resumes.
     readonly property var session: (snapshot && snapshot.session) || ({})
     readonly property bool sessionPaused: session.paused === true
@@ -79,7 +79,7 @@ Singleton {
             post("/api/session/pause", null, "Transfers halted: each download kept as it is")
     }
 
-    //: Slow mode (the manager's slowmode.py): every download capped at one
+    //: Slow mode (the manager's internal/modes): every download capped at one
     //: speed until it is switched off, then the normal limit comes back.
     readonly property var slow: (snapshot && snapshot.slowMode) || ({})
     readonly property bool slowMode: slow.enabled === true
@@ -133,7 +133,7 @@ Singleton {
     readonly property var globalStat: (snapshot && snapshot.global) || ({})
     readonly property var counts: (snapshot && snapshot.counts) || ({})
     readonly property var aria2: (snapshot && snapshot.aria2) || ({})
-    //: The torrent engine when it is qBittorrent (see qbittorrent.py).
+    //: The torrent engine when it is qBittorrent (see internal/qbt).
     readonly property var qbittorrent: (snapshot && snapshot.qbittorrent) || ({})
     readonly property var ruleState: (snapshot && snapshot.rules) || ({})
     //: Torrents never seed (the manager's download-only setting).
@@ -490,7 +490,7 @@ Singleton {
     // ---- the socket ------------------------------------------------------
     //: One connection for everything: newline-delimited JSON, requests matched
     //: to replies by id, live frames arriving on the same connection. See
-    //: aria_download_manager/ipc.py for the protocol.
+    //: internal/ipc for the protocol.
     property int _nextId: 0
     property var _pending: ({})
     property var _outbox: []

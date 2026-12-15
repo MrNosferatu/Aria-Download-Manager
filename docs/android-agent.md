@@ -5,7 +5,7 @@ The phone's side of phone downloads lives in the AB Download Manager fork
 
 | Where | What |
 |---|---|
-| `android/app/.../remote/RemoteProtocol.kt` | Keys, device id, sealed envelopes, `Channel` (seq, acks, dedupe): a port of `aria_download_manager/remote/protocol.py`, on libsodium through Lazysodium. |
+| `android/app/.../remote/RemoteProtocol.kt` | Keys, device id, sealed envelopes, `Channel` (seq, acks, dedupe): a port of `internal/remote/protocol.go`, on libsodium through Lazysodium. |
 | `android/app/.../remote/RemoteTransports.kt` | LAN server (Ktor, `ws://phone:7339/adm`) and the relay client (OkHttp, challenge → signed auth, reconnects with backoff). |
 | `android/app/.../remote/RemoteAgent.kt` | Pairing, every message of [the protocol](protocol/remote-agent.md), jobs mapped onto ABDM downloads, copy back. |
 | `android/app/.../remote/RemoteStore.kt` | `files/remote/state.json` (settings, paired computers with their channels, jobs) and `identity.key`. |

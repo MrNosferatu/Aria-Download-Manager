@@ -1,0 +1,78 @@
+# Release the manager and the relay whenever main carries a manager version
+# (internal/app/app.go) that has not been released yet: a push to main whose
+# version has no `manager-v<version>` tag yet runs the tests, builds static
+# Linux binaries, tags that commit and publishes a GitHub Release with them.
+# install.sh downloads aria-download-manager-linux-<arch> from the release of
+# its checkout's version when Go is not installed.
+name: Manager release
+
+on:
+  push:
+    branches: [main]
+    paths: ['cmd/**', 'internal/**', 'go.mod', 'go.sum']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: manager-release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Read the version
+        id: version
+        run: |
+          version=$(sed -n 's/^const Version = "\(.*\)"$/\1/p' internal/app/app.go)
+          tag="manager-v$version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          if git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then
+            echo "Version $version is already released as $tag; nothing to do."
+            echo "new=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "new=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/setup-go@v5
+        if: steps.version.outputs.new == 'true'
+        with:
+          go-version-file: go.mod
+
+      - name: Test
+        if: steps.version.outputs.new == 'true'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq aria2 qbittorrent-nox p7zip-full
+          go vet ./...
+          go test ./...
+
+      - name: Build
+        if: steps.version.outputs.new == 'true'
+        run: |
+          mkdir -p dist
+          for arch in amd64 arm64; do
+            CGO_ENABLED=0 GOOS=linux GOARCH=$arch go build -trimpath -ldflags "-s -w" \
+              -o "dist/aria-download-manager-linux-$arch" ./cmd/aria-download-manager
+            CGO_ENABLED=0 GOOS=linux GOARCH=$arch go build -trimpath -ldflags "-s -w" \
+              -o "dist/adm-relay-linux-$arch" ./cmd/adm-relay
+          done
+          (cd dist && sha256sum * > SHA256SUMS)
+
+      - name: Tag and release
+        if: steps.version.outputs.new == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=${{ steps.version.outputs.tag }}
+          git tag "$tag"
+          git push origin "$tag"
+          gh release create "$tag" dist/* --title "Manager ${{ steps.version.outputs.version }}" \
+            --notes "The manager and the relay as static Linux binaries. ./install.sh fetches the manager when Go is not installed."

@@ -271,7 +271,7 @@ const SESSION_ICON = {
 let bulkKind = 'all';
 try { bulkKind = localStorage.getItem('aria.bulkKind') || 'all'; } catch { /* no storage */ }
 
-//: The manager's own split (session.py): a torrent or magnet, or a direct link.
+//: The manager's own split (internal/session): a torrent or magnet, or a direct link.
 function kindOf(dl) {
   if ((dl.engine || 'aria2') !== 'aria2' || dl.isTorrent || dl.isMetadata) return 'torrent';
   return /^magnet:/i.test(dl.firstUri || '') ? 'torrent' : 'direct';

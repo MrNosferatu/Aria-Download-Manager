@@ -7,7 +7,7 @@ Wants=network-online.target
 [Service]
 Type=simple
 WorkingDirectory=%h/GitHub/Aria2C
-ExecStart=/usr/bin/python3 -m aria_download_manager
+ExecStart=%h/GitHub/Aria2C/bin/aria-download-manager
 # always, not on-failure: /api/restart exits cleanly to reload config
 Restart=always
 RestartSec=1

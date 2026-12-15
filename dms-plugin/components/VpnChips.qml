@@ -3,7 +3,7 @@ import qs.Common
 import qs.Widgets
 import "../lib/Vpn.js" as Vpn
 
-//: The VPN for the links being added (the manager's vpn.py): By site, each
+//: The VPN for the links being added (the manager's internal/vpn): By site, each
 //: link by whether its site is on the list; VPN, all of them through it; or
 //: Direct. A line under the chips says what that comes to. Shown by the add
 //: panel while the VPN is on in Settings.

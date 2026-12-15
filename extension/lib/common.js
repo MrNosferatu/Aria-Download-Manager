@@ -174,5 +174,5 @@ function linkProblem(reply) {
   return 'manager';
 }
 
-const INSTALL_HOST_CMD = 'python3 -m aria_download_manager --install-native-host';
+const INSTALL_HOST_CMD = 'bin/aria-download-manager --install-native-host';
 const START_MANAGER_CMD = 'systemctl --user start aria-download-manager';

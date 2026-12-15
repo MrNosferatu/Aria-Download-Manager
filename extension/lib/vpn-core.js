@@ -1,9 +1,9 @@
 /* Which links the VPN's site list catches, as the manager decides it
-   (aria_download_manager/vpn.py: site_of, on_list), so an add dialog can say
+   (internal/vpn: SiteOf, OnList), so an add dialog can say
    "2 of 3 will use the VPN, based on the site list" before anything is added.
 
    Shared word for word by the extension (download dialog, manager page) and the
-   DankBar plugin (dms-plugin/lib/Vpn.js; tests/test_vpn.py keeps the two
+   DankBar plugin (dms-plugin/lib/Vpn.js; internal/app/vpn_test.go keeps the two
    identical and in step with the manager). Plain functions, no globals beyond
    them, so it loads as a classic <script> and as a QML JavaScript import. */
 

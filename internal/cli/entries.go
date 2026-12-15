@@ -2,9 +2,11 @@ package cli
 
 import (
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/MrNosferatu/Aria-Download-Manager/internal/appstart"
 	"github.com/MrNosferatu/Aria-Download-Manager/internal/config"
@@ -25,6 +27,17 @@ func nativeHost(args []string) int {
 }
 
 func openArgs(args []string) int { return opener.Main(args, envSocket()) }
+
+// ping: exit 0 when the manager's socket accepts a connection (the app's
+// launcher asks before it starts one).
+func ping() int {
+	conn, err := net.DialTimeout("unix", envSocket(), time.Second)
+	if err != nil {
+		return 1
+	}
+	_ = conn.Close()
+	return 0
+}
 
 func executable() string {
 	exe, err := os.Executable()

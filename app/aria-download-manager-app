@@ -52,12 +52,8 @@ fi
 
 # ---- the manager ------------------------------------------------------------
 manager_up() {
-  python3 - "$SOCK" <<'PY' 2>/dev/null
-import socket, sys
-s = socket.socket(socket.AF_UNIX)
-s.settimeout(1)
-s.connect(sys.argv[1])
-PY
+  [[ -x "$ROOT/bin/aria-download-manager" ]] &&
+    ARIA_DOWNLOAD_MANAGER_SOCKET=$SOCK "$ROOT/bin/aria-download-manager" ping
 }
 
 if ! manager_up; then

@@ -1,6 +1,6 @@
 # Remote agent protocol (v1)
 
-Wire protocol between the **manager** (desktop, Python), the **agent** (Android,
+Wire protocol between the **manager** (desktop, Go), the **agent** (Android,
 AB Download Manager fork) and the **relay** (VPS). Implements
 [the use case](../use-cases/remote-android-downloader.md).
 
@@ -18,7 +18,7 @@ manager ──ws://phone:7339/adm──→ agent    manager ──wss──→ r
 
 ## 2. Crypto
 
-libsodium on both sides (Python: PyNaCl; Android: Lazysodium).
+libsodium on both sides (the manager: Go's x/crypto `nacl/box` and `crypto/ed25519`; Android: Lazysodium).
 
 - **Identity:** each device has one long-term Ed25519 key pair. Its X25519 form
   (`crypto_sign_ed25519_*_to_curve25519`) is used for encryption.
@@ -67,7 +67,7 @@ and `to` repeat the envelope's: the receiver rejects the message if any differ,
 so the relay cannot reorder, replay as new, or redirect messages.
 
 The box is a standard libsodium `crypto_box_easy` of the UTF-8 JSON payload.
-Reference implementation: `aria_download_manager/remote/protocol.py`.
+Reference implementation: `internal/remote/protocol.go`.
 
 Senders persist `seq` counters, unacked messages and seen ids across restarts.
 
@@ -159,7 +159,7 @@ The code is single-use and valid 5 minutes.
 #### The other way round: QR shown by the manager
 
 A computer cannot scan, so the manager can show a QR for the phone to scan
-instead (`aria_download_manager/remote/join.py`):
+instead (`internal/remote/join.go`):
 
 ```
 adm-join:1?id=<id>&pk=<ed25519 pk b64url>&lan=<ip:port>[,<ip:port>…]&relay=<wss url>&token=<relay token>&secret=<one-time>&name=<host>

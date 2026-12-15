@@ -3,7 +3,7 @@
 
 // Automatic actions in words: the one-line summary a folded card shows, and
 // the templates the empty Actions tab offers. The rule objects are the ones
-// config.yaml holds (see aria_download_manager/rules.py).
+// config.yaml holds (see internal/rules).
 
 var ACTION_WORDS = {
     "pause_resume": "pause, then resume",
@@ -16,7 +16,7 @@ var ACTION_WORDS = {
     "run": "run a command"
 }
 
-// A rule that fires once, when a download finishes (rules.py: event finished).
+// A rule that fires once, when a download finishes (internal/rules: event finished).
 function isFinish(rule) {
     return !!(rule && rule.when && rule.when.event === "finished")
 }
@@ -129,7 +129,7 @@ function limitSet(rule, path) {
 
 // What is wrong with a rule, field by field: {path: "Must be 0 or more"}.
 // The editor marks each field; Save waits until there are none. Mirrors what
-// the manager refuses (rules.py validate) plus what would read as nonsense.
+// the manager refuses (internal/rules Validate) plus what would read as nonsense.
 function problems(rule, otherNames) {
     var out = {}
     var when = (rule && rule.when) || {}

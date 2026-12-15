@@ -1,7 +1,7 @@
 /* The connection to Aria Download Manager, shared by the background worker and the
    manager page (manager/index.html).
 
-   runtime.connectNative → aria_download_manager/native_host.py → the manager's Unix
+   runtime.connectNative → the manager's native-host mode → the manager's Unix
    socket. Not network traffic, so a VPN or proxy in the browser cannot route it
    away — and the manager has no network port for anything else to reach.
 
@@ -14,7 +14,7 @@
 
   const NATIVE_HOST = 'aria_download_manager';
   const INSTALL_HINT = 'the native host is not installed — run: '
-    + 'python3 -m aria_download_manager --install-native-host';
+    + 'bin/aria-download-manager --install-native-host';
   const NATIVE_IDLE_MS = 20000;
   const RETRY_MS = 3000;
 

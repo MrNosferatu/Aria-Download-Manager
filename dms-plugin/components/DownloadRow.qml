@@ -271,7 +271,7 @@ Rectangle {
         return m ? m[1] : ""
     }
 
-    //: The manager's one speed for it (state.py shown_speed): the same figure
+    //: The manager's one speed for it (internal/state ShownSpeed): the same figure
     //: the bar and the speed strip add up.
     readonly property real shownSpeed: dl.speed !== undefined ? dl.speed : (dl.downloadSpeed || 0)
 

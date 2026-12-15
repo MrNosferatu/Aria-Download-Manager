@@ -48,7 +48,7 @@ when the page can't show it* on (off by default). Failures have their own switch
 Then register the native-messaging host once and restart the browser:
 
 ```sh
-python3 -m aria_download_manager --install-native-host
+bin/aria-download-manager --install-native-host   # from the checkout
 ```
 
 The settings page checks the connection on its own when it opens; *Test connection* runs it again.
@@ -61,7 +61,7 @@ browser starts a download ─→ downloads.onCreated
                               └─ POST /api/intake/add  (url, cookies, referer, UA)
                                    │
                                    └─ runtime.connectNative("aria_download_manager")
-                                        └─ native_host.py ─→ $XDG_RUNTIME_DIR/aria-download-manager.sock
+                                        └─ aria-download-manager native-host ─→ $XDG_RUNTIME_DIR/aria-download-manager.sock
 ```
 
 Requests go through native messaging rather than `fetch()` to `127.0.0.1`,

@@ -17,7 +17,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 mkdir -p dist
 
-version=$(python3 -c "import json; print(json.load(open('manifest.json'))['version'])")
+version=$(sed -n 's/^ *"version": *"\([^"]*\)".*/\1/p' manifest.json | head -n1)
 
 case "${1:-build}" in
   lint)

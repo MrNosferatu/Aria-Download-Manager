@@ -40,7 +40,8 @@ The installer, safe to run again after a `git pull`:
 
 1. installs **aria2** with pacman, apt or dnf (asking first), and offers
    **qbittorrent-nox** (torrent priorities) and **ffmpeg** (streamed video);
-2. installs the Python dependencies into `.venv` if the system Python lacks them;
+2. builds the manager (`bin/aria-download-manager`, one static binary) with Go,
+   or, without Go, downloads the release build of this version;
 3. starts the manager now and at every login: as a systemd user service, or
    through the desktop's autostart where there is no systemd (OpenRC, runit…);
 4. registers the extension's native-messaging bridge;
@@ -171,13 +172,13 @@ Everything is editable in the UI; it is stored in `config.yaml` (created from
 | `remote.auto_copy` | `true` | copy finished phone downloads back here (same network only) |
 | `remote.copy_dir` | download folder | where they are copied to |
 
-`python3 -m aria_download_manager --print-config` shows the effective config.
+`bin/aria-download-manager --print-config` shows the effective config.
 
 ## Troubleshooting
 
 | Symptom | Fix |
 | --- | --- |
-| Extension: "the native host is not installed" | run `./install.sh` (or `python3 -m aria_download_manager --install-native-host`), restart the browser |
+| Extension: "the native host is not installed" | run `./install.sh` (or `bin/aria-download-manager --install-native-host`), restart the browser |
 | "Aria Download Manager is not running" | `systemctl --user status aria-download-manager`; logs with `journalctl --user -u aria-download-manager` (without systemd: `~/.local/state/aria-download-manager/manager.log`) |
 | The manager window does not open | `quickshell` is not installed, or run `quickshell -p app` from the checkout to see its errors |
 | The window shows no icons | the icon font is missing: run `./install.sh` again while online |
@@ -199,25 +200,31 @@ login entries; your downloads, settings and history stay.
 ## Development
 
 ```bash
-./run.sh                           # run in the foreground instead of the service
-python3 tests/test_manager.py      # the manager, against a fake aria2 (no aria2c needed)
-python3 tests/test_ipc.py          # socket, live stream, native-messaging bridge
-python3 tests/test_qbittorrent.py  # torrents through a real qbittorrent-nox (skipped if absent)
-python3 tests/test_compositor.py   # window handling on niri / Hyprland (faked)
-python3 tests/test_filetree.py     # the torrent file tree, shared by both front-ends
-python3 tests/test_vpn.py          # the download-only VPN (fake wireproxy, fake aria2)
-python3 tests/test_finishing.py    # extracting and commands when a download finishes
+./run.sh                    # build if needed, run in the foreground instead of the service
+go test ./...               # every suite: the manager against a fake aria2 (no aria2c needed),
+                            # socket and bridge, phone link with a fake phone, relay, VPN,
+                            # finishing; real qbittorrent-nox and 7z when installed
+go test -run TestE2E -v ./internal/app/   # one suite, with its checklist
+go run ./tools/render-ui --tab settings --out /tmp/ui.html   # the manager page, offline
 ```
+
+`tests/android/run.sh` runs the phone link against the real Android agent in an
+emulator ([docs/android-agent.md](docs/android-agent.md)).
 
 The extension is released automatically: a push to `main` with a new version in
 `extension/manifest.json` builds, signs and publishes it
-(`.github/workflows/extension-release.yml`).
+(`.github/workflows/extension-release.yml`). A new version in
+`internal/app/app.go` releases the manager and relay binaries the same way
+(`.github/workflows/manager-release.yml`).
 
 ```
-aria_download_manager/  the manager: API, socket, aria2 and qBittorrent, rules, history
+cmd/                    the manager and the relay (Go): main packages
+internal/               the manager: API, socket, aria2 and qBittorrent, rules, history, phone link
+tools/                  render-ui (the manager page, offline) and android-ui (emulator driver)
 extension/              browser extension (Firefox + Chromium, MV3) and the manager page
 dms-plugin/             DankMaterialShell widget, and the manager window's QML
 app/                    the manager window as an app: Quickshell config with stand-ins for DMS
 systemd/                user service template (install.sh fills in the paths)
-tests/                  suites, fake aria2, UI render harness
+tests/android/          end to end against the Android agent in an emulator
+relay/                  the relay's service file and setup
 ```

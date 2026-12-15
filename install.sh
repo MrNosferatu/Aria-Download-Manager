@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Install Aria Download Manager for this user, from this checkout:
 #   - aria2 (and, if wanted, qbittorrent-nox and ffmpeg) from the distro
-#   - the Python dependencies, in ./.venv if the system Python lacks them
+#   - the manager itself, ./bin/aria-download-manager: built with Go when it is
+#     installed, otherwise downloaded from the GitHub release of this version
 #   - a systemd user service that starts the manager at login
 #   - the browser extension's native-messaging bridge
 #   - a desktop entry that opens .torrent files and magnet links in the manager
@@ -68,8 +69,8 @@ if ((UNINSTALL)); then
     run systemctl --user daemon-reload
   fi
   # Without systemd the app's launcher started it, from this checkout.
-  for pid in $(pgrep -f -- "-m aria_download_manager\$" || true); do
-    [[ "$(readlink "/proc/$pid/cwd" 2>/dev/null)" == "$ROOT" ]] && run kill "$pid"
+  for pid in $(pgrep -f -- "^(\\./|$ROOT/)?bin/aria-download-manager( |\$)" || true); do
+    [[ "$(readlink "/proc/$pid/exe" 2>/dev/null)" == "$ROOT/bin/aria-download-manager" ]] && run kill "$pid"
   done
   say "Removing the browser bridge"
   for f in "$HOME/.mozilla/native-messaging-hosts/$HOST.json" \
@@ -111,8 +112,6 @@ install_pkgs() {
 }
 
 say "Checking packages"
-have python3 || { echo "python3 is required" >&2; exit 1; }
-
 if have aria2c; then
   note "aria2c         found"
 elif [[ -n "$pm" ]] && ask "aria2 is required. Install it with $pm?"; then
@@ -140,24 +139,51 @@ if ((${#optional[@]})); then
   fi
 fi
 
-# ---------------------------------------------------------------- python
-say "Checking Python dependencies"
-if python3 -c 'import fastapi, aiohttp, yaml, nacl' 2>/dev/null; then
-  PY=$(command -v python3)
-  note "system Python has them"
-else
-  if ! python3 -c 'import venv, ensurepip' 2>/dev/null; then
-    if [[ "$pm" == apt ]] && ask "python3-venv is needed for a virtual environment. Install it?"; then
-      install_pkgs python3-venv
-    else
-      echo "Python's venv module is missing; install it (Debian/Ubuntu: python3-venv)." >&2
-      exit 1
-    fi
-  fi
-  note "installing them into $ROOT/.venv"
-  [[ -x .venv/bin/python ]] || run python3 -m venv .venv
-  run .venv/bin/pip install --quiet -r requirements.txt
-  PY="$ROOT/.venv/bin/python"
+# ---------------------------------------------------------------- the manager
+# One static binary. Built from this checkout when Go is there (Go fetches the
+# toolchain go.mod asks for if the installed one is older); otherwise the
+# release build of this checkout's version.
+BIN="$ROOT/bin/aria-download-manager"
+VERSION=$(sed -n 's/^const Version = "\(.*\)"$/\1/p' internal/app/app.go)
+say "Installing the manager ($VERSION)"
+build() {
+  run mkdir -p "$ROOT/bin"
+  run env CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o "$BIN" ./cmd/aria-download-manager
+}
+download() {
+  local arch
+  case "$(uname -m)" in
+    x86_64 | amd64) arch=amd64 ;;
+    aarch64 | arm64) arch=arm64 ;;
+    *) return 1 ;;
+  esac
+  local url="$RELEASES/download/manager-v$VERSION/aria-download-manager-linux-$arch"
+  note "downloading $url"
+  ((DRY)) && return 0
+  have curl || return 1
+  mkdir -p "$ROOT/bin"
+  curl -fL --progress-bar "$url" -o "$BIN.part" && chmod +x "$BIN.part" && mv "$BIN.part" "$BIN" && return 0
+  rm -f "$BIN.part"
+  return 1
+}
+if have go; then
+  note "building with $(go version | cut -d' ' -f3)"
+  build
+elif [[ -n "$pm" ]] && ask "Go builds the manager here. Install it with $pm? (No: download the release build)"; then
+  case "$pm" in
+    pacman) install_pkgs go ;;
+    apt) install_pkgs golang-go ;;
+    dnf) install_pkgs golang ;;
+  esac
+  if have go || ((DRY)); then build; else download; fi
+elif ! download; then
+  echo "Could not get the manager: install Go (https://go.dev/dl) and run this again," >&2
+  echo "or put the release build from $RELEASES at $BIN." >&2
+  exit 1
+fi
+if ((!DRY)) && ! "$BIN" -V >/dev/null 2>&1; then
+  echo "$BIN does not run on this machine." >&2
+  exit 1
 fi
 
 if [[ ! -f config.yaml ]]; then
@@ -173,7 +199,7 @@ if ((HAS_SYSTEMD)); then
   say "Installing the systemd user service"
   unit_text=$(sed -e "s|^Documentation=.*|Documentation=file:$ROOT/README.md|" \
                   -e "s|^WorkingDirectory=.*|WorkingDirectory=$ROOT|" \
-                  -e "s|^ExecStart=.*|ExecStart=$PY -m aria_download_manager|" \
+                  -e "s|^ExecStart=.*|ExecStart=$BIN|" \
                   systemd/aria-download-manager.service)
   if ((DRY)); then
     note "[dry-run] write $UNIT:"
@@ -210,11 +236,11 @@ fi
 
 # ---------------------------------------------------------------- browser bridge
 say "Registering the browser extension's bridge"
-run "$PY" -m aria_download_manager --install-native-host
+run "$BIN" --install-native-host
 
 # ---------------------------------------------------------------- open handler
 say "Registering the .torrent / magnet handler"
-run "$PY" -m aria_download_manager --install-desktop-entry | sed -n -e '/^\(launcher\|desktop\) /s/^/    /p' -e '/\[dry-run\]/p'
+run "$BIN" --install-desktop-entry | sed -n -e '/^\(launcher\|desktop\) /s/^/    /p' -e '/\[dry-run\]/p'
 if have xdg-mime; then
   current=$(xdg-mime query default application/x-bittorrent 2>/dev/null || true)
   if [[ "$current" == "$DESKTOP_ID" && "$(xdg-mime query default x-scheme-handler/magnet 2>/dev/null)" == "$DESKTOP_ID" ]]; then
@@ -277,9 +303,9 @@ if ((!AUTOSTART)) || [[ -L "$DMS_PLUGIN" ]]; then
   app_args+=(--no-autostart)
 fi
 if ((DRY)); then
-  run "$PY" -m aria_download_manager "${app_args[@]}"
+  run "$BIN" "${app_args[@]}"
 else
-  "$PY" -m aria_download_manager "${app_args[@]}" | sed 's/^/    /'
+  "$BIN" "${app_args[@]}" | sed 's/^/    /'
 fi
 
 # ---------------------------------------------------------------- done
