@@ -2,13 +2,17 @@ package remote
 
 import (
 	"context"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"log"
 	"net"
 	"net/http"
+	"os"
+	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/gorilla/websocket"
@@ -19,6 +23,7 @@ import (
 // Link constants (§4, §5).
 const (
 	LanPath        = "/adm"
+	AgentPort      = "7339" // the phone's, unless it says otherwise
 	ConnectTimeout = 4 * time.Second
 	LanRetry       = 20 * time.Second
 	RelayRetryMax  = 60 * time.Second
@@ -651,37 +656,21 @@ func (l *Link) SendLan(env map[string]any) bool {
 }
 
 func (l *Link) lanLoop(ctx context.Context) {
+	rejected := map[string]time.Time{} // gateways that answered, but not as this phone
 	for ctx.Err() == nil {
 		l.mu.Lock()
 		lan := l.lan
 		l.mu.Unlock()
-		if lan != "" {
-			cctx, cancel := context.WithTimeout(ctx, ConnectTimeout)
-			c, _, err := dialer(ConnectTimeout).DialContext(cctx, fmt.Sprintf("ws://%s%s", lan, LanPath), http.Header{})
-			cancel()
-			if ctx.Err() != nil {
-				if c != nil {
-					c.Close()
+		used := lan != "" && l.useLan(ctx, lan, false, nil)
+		if !used {
+			for _, addr := range gatewayAddrs(lan) {
+				if ctx.Err() == nil && addr != lan && time.Since(rejected[addr]) > guessRetry && l.useLan(ctx, addr, true, rejected) {
+					break
 				}
-				return
 			}
-			if err != nil {
-				l.setError(fmt.Sprintf("LAN %s: %s", lan, errText(err)))
-			} else {
-				ws := newWS(c, 20*time.Second, 4*1024*1024)
-				l.mu.Lock()
-				l.lanWS = ws
-				l.mu.Unlock()
-				l.OnChange()
-				l.OnUp(LAN)
-				l.read(ws)
-				l.mu.Lock()
-				if l.lanWS == ws {
-					l.lanWS = nil
-				}
-				l.mu.Unlock()
-				l.OnChange()
-			}
+		}
+		if ctx.Err() != nil {
+			return
 		}
 		select {
 		case <-l.wake:
@@ -696,7 +685,97 @@ func (l *Link) lanLoop(ctx context.Context) {
 	}
 }
 
-func (l *Link) read(ws *wsConn) {
+// useLan connects to addr and stays until it drops; false if it could not.
+// A guessed address has to prove itself: a message from this phone, soon.
+func (l *Link) useLan(ctx context.Context, addr string, guess bool, rejected map[string]time.Time) bool {
+	cctx, cancel := context.WithTimeout(ctx, ConnectTimeout)
+	c, _, err := dialer(ConnectTimeout).DialContext(cctx, fmt.Sprintf("ws://%s%s", addr, LanPath), http.Header{})
+	cancel()
+	if ctx.Err() != nil {
+		if c != nil {
+			c.Close()
+		}
+		return false
+	}
+	if err != nil {
+		if !guess { // most gateways are just routers
+			l.setError(fmt.Sprintf("LAN %s: %s", addr, errText(err)))
+		}
+		return false
+	}
+	ws := newWS(c, 20*time.Second, 4*1024*1024)
+	var proven atomic.Bool
+	if guess {
+		t := time.AfterFunc(guessProof, func() {
+			if !proven.Load() {
+				ws.Close()
+			}
+		})
+		defer t.Stop()
+	}
+	l.mu.Lock()
+	l.lanWS = ws
+	l.mu.Unlock()
+	l.OnChange()
+	l.OnUp(LAN)
+	l.read(ws, func() { proven.Store(true) })
+	l.mu.Lock()
+	if l.lanWS == ws {
+		l.lanWS = nil
+	}
+	l.mu.Unlock()
+	l.OnChange()
+	if guess && !proven.Load() {
+		rejected[addr] = time.Now()
+		return false
+	}
+	return true
+}
+
+// guessProof: how long a guessed address has to show it is the phone;
+// guessRetry: how long before one that did not is tried again.
+var guessProof, guessRetry = 8 * time.Second, 5 * time.Minute
+
+// gatewayAddrs: a phone sharing its connection (hotspot, USB) is this
+// computer's gateway, but says it has no LAN address, so it is tried there.
+var gatewayAddrs = func(lan string) []string {
+	raw, err := os.ReadFile("/proc/net/route")
+	if err != nil {
+		return nil
+	}
+	port := AgentPort
+	if _, p, err := net.SplitHostPort(lan); err == nil {
+		port = p
+	}
+	out := []string{}
+	for _, ip := range defaultGateways(string(raw)) {
+		out = append(out, net.JoinHostPort(ip, port))
+	}
+	return out
+}
+
+// defaultGateways reads the private default gateways from /proc/net/route.
+func defaultGateways(table string) []string {
+	out := []string{}
+	for _, line := range strings.Split(table, "\n") {
+		f := strings.Fields(line)
+		if len(f) < 8 || f[1] != "00000000" || f[7] != "00000000" {
+			continue
+		}
+		b, err := hex.DecodeString(f[2])
+		if err != nil || len(b) != 4 {
+			continue
+		}
+		// The kernel prints the address in host order (little endian here).
+		ip := net.IPv4(b[3], b[2], b[1], b[0])
+		if ip.IsPrivate() && !slices.Contains(out, ip.String()) {
+			out = append(out, ip.String())
+		}
+	}
+	return out
+}
+
+func (l *Link) read(ws *wsConn, heard func()) {
 	for {
 		data, err := ws.Read(30 * time.Second)
 		if err != nil {
@@ -714,6 +793,7 @@ func (l *Link) read(ws *wsConn) {
 		if !ok || env["from"] != l.PhoneID {
 			continue
 		}
+		heard()
 		func() {
 			defer func() {
 				if r := recover(); r != nil {
