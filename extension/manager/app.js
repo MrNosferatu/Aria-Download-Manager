@@ -689,8 +689,8 @@ function badgesFor(dl) {
   for (const [name, info] of Object.entries(ruleState)) {
     if (info.acting) tags.push(`<span class="tag tag-rule">${escapeHtml(name)} acting</span>`);
     else if (info.elapsed > 0 && info.threshold) {
-      const left = Math.max(0, info.threshold - info.elapsed).toFixed(1);
-      tags.push(`<span class="tag tag-rule">${escapeHtml(name)} in ${left} s</span>`);
+      const left = Math.max(0, info.threshold - info.elapsed);
+      tags.push(`<span class="tag tag-rule">${escapeHtml(name)} ${left > 0 ? `in ${left.toFixed(1)} s` : 'waiting'}</span>`);
     }
   }
   if ((S.state?.vpn?.routed || []).includes(dl.gid)) tags.push('<span class="tag tag-vpn" title="Uses the VPN">VPN</span>');

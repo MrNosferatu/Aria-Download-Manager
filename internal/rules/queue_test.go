@@ -67,3 +67,20 @@ func TestOtherActionsSkipQBittorrent(t *testing.T) {
 	_, judged := e.tracked["qb-x"].rules["kick"]
 	check(t, "a qBittorrent torrent is not judged by an aria2-only action", !judged)
 }
+
+func TestQueuedTorrentLinks(t *testing.T) {
+	cases := []struct {
+		name string
+		row  map[string]any
+		want bool
+	}{
+		{"a .torrent link", map[string]any{"firstUri": "https://x.org/a.torrent?x=1"}, true},
+		{"a magnet", map[string]any{"firstUri": "magnet:?xt=urn:btih:00"}, true},
+		{"named .torrent", map[string]any{"name": "B.torrent"}, true},
+		{"a torrent", map[string]any{"isTorrent": true}, true},
+		{"a plain link", map[string]any{"firstUri": "https://x.org/a.zip", "name": "a.zip"}, false},
+	}
+	for _, c := range cases {
+		check(t, c.name, queuedTorrent(row(c.row)) == c.want, c.row)
+	}
+}

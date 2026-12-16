@@ -182,7 +182,7 @@ Rectangle {
         //: never a surprise; one already acting says so.
         if (ruleCountdown)
             out.push({
-                         "text": ruleCountdown.name + " in " + ruleCountdown.left.toFixed(1) + " s",
+                         "text": ruleCountdown.name + (ruleCountdown.left > 0 ? " in " + ruleCountdown.left.toFixed(1) + " s" : " waiting"),
                          "color": Theme.warning
                      })
         for (const name in ruleInfo) {
@@ -305,7 +305,8 @@ Rectangle {
             return host ? "Connecting to " + host + "…" : "Connecting…"
         if (ruleCountdown && ruleCountdown.below)
             return Fmt.speed(shownSpeed) + " — under " + Fmt.speed(ruleCountdown.below) + " for "
-                    + ruleCountdown.elapsed.toFixed(1) + " of " + ruleCountdown.threshold + " s"
+                    + (ruleCountdown.left > 0 ? ruleCountdown.elapsed.toFixed(1) + " of " + ruleCountdown.threshold + " s"
+                                              : "over " + ruleCountdown.threshold + " s, nothing queued to let ahead")
         const size = dl.total ? Fmt.bytes(dl.total) : ""
         const sofar = dl.total ? Fmt.bytes(dl.completed) + " of " + size : Fmt.bytes(dl.completed)
         const home = Quickshell.env("HOME") || ""

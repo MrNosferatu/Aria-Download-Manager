@@ -54,12 +54,28 @@ func othersWaiting(dl *state.Row, rows []*state.Row) bool {
 		if r.GID == dl.GID || !r.Is(state.StatusWaiting) || r.Seeder || r.Progress >= 100 || queueOf(r) != q {
 			continue
 		}
-		if dl.IsTorrent && !r.IsTorrent {
+		if dl.IsTorrent && !queuedTorrent(r) {
 			continue
 		}
 		return true
 	}
 	return false
+}
+
+// queuedTorrent: a waiting download that is a torrent, or will be one. A
+// queued .torrent link or magnet has no torrent data in aria2 until it starts.
+func queuedTorrent(r *state.Row) bool {
+	if r.IsTorrent || r.IsMetadata {
+		return true
+	}
+	uri := strings.ToLower(r.FirstURI)
+	if strings.HasPrefix(uri, "magnet:") {
+		return true
+	}
+	if i := strings.IndexAny(uri, "?#"); i >= 0 {
+		uri = uri[:i]
+	}
+	return strings.HasSuffix(uri, ".torrent") || strings.HasSuffix(strings.ToLower(r.Name), ".torrent")
 }
 
 // moveToBack sends dl behind the waiting ones. aria2c: a running download is
