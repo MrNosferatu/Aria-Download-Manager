@@ -41,9 +41,20 @@ func MenuFile() string {
 	return filepath.Join(envOr("XDG_DATA_HOME", "~/.local/share"), "applications", AppDesktopID)
 }
 
-// ExecQuote: inside double quotes \ " ` $ take a backslash; then the value's
-// own escaping doubles every backslash, and % is %%.
+// ExecQuote is a path as an Exec= program. A plain path is left bare: the
+// generic xdg-open (xdg-utils 1.1) does not understand quotes and would run
+// the quote marks. Otherwise, inside double quotes \ " ` $ take a backslash;
+// then the value's own escaping doubles every backslash, and % is %%.
 func ExecQuote(path string) string {
+	plain := path != ""
+	for _, c := range path {
+		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || strings.ContainsRune("/._+-,:@", c)) {
+			plain = false
+		}
+	}
+	if plain {
+		return path
+	}
 	var b strings.Builder
 	b.WriteByte('"')
 	for _, c := range path {

@@ -299,20 +299,13 @@ func Install(socketPath, stateDir, exe string) ([]string, error) {
 	}
 	_ = os.Chmod(launcher, 0o755)
 	report = append(report, "launcher   "+launcher)
-	var b strings.Builder
-	for _, c := range launcher {
-		if strings.ContainsRune("\\\"`$", c) {
-			b.WriteByte('\\')
-		}
-		b.WriteRune(c)
-	}
 	entry := filepath.Join(ApplicationsDir(), DesktopID)
 	if err := os.MkdirAll(filepath.Dir(entry), 0o755); err != nil {
 		return report, err
 	}
 	text := "[Desktop Entry]\nType=Application\nName=" + AppName + "\nGenericName=Download Manager\n" +
 		"Comment=Add torrents, magnet links and metalinks to Aria Download Manager\n" +
-		"Exec=\"" + b.String() + "\" %U\nIcon=folder-download\nTerminal=false\nNoDisplay=true\n" +
+		"Exec=" + appstart.ExecQuote(launcher) + " %U\nIcon=folder-download\nTerminal=false\nNoDisplay=true\n" +
 		"Categories=Network;FileTransfer;P2P;\nMimeType=" + strings.Join(MIMETypes, ";") + ";\n"
 	if err := os.WriteFile(entry, []byte(text), 0o644); err != nil {
 		return report, err

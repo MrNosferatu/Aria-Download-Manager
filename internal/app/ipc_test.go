@@ -416,7 +416,10 @@ func TestInstallEntries(t *testing.T) {
 		strings.Contains(string(entry), "MimeType=application/x-bittorrent;x-scheme-handler/magnet;"), string(entry))
 	openLauncher := filepath.Join(home, "state", "open")
 	c.Check("desktop entry runs the opener launcher with the URLs",
-		strings.Contains(string(entry), `Exec="`+openLauncher+`" %U`), string(entry))
+		strings.Contains(string(entry), "Exec="+openLauncher+" %U"), string(entry))
+	assoc, _ := os.ReadFile(filepath.Join(home, ".config", "mimeapps.list"))
+	c.Check("and file managers are told it opens them",
+		strings.Contains(string(assoc), "[Added Associations]\napplication/x-bittorrent=aria-download-manager.desktop;"), string(assoc))
 	st, err = os.Stat(openLauncher)
 	text, _ = os.ReadFile(openLauncher)
 	c.Check("opener launcher carries the socket path",

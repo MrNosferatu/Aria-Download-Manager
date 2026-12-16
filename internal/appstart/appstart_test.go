@@ -33,8 +33,8 @@ func TestAppstart(t *testing.T) {
 	check("install writes the menu entry, without --at-login",
 		strings.Contains(menu, "Exec=") && !strings.Contains(menu, "--at-login") && !strings.Contains(menu, "Hidden"), menu)
 	check("and a login entry, on by default", Enabled() && strings.Contains(login, "--at-login"), login)
-	check("the launcher path is quoted for the Exec key",
-		strings.Contains(login, `Exec="`+Launcher()+`" --at-login`), login)
+	check("the launcher path is written for the Exec key",
+		strings.Contains(login, "Exec="+ExecQuote(Launcher())+" --at-login"), login)
 	_ = SetEnabled(false)
 	check("off keeps the entry with Hidden=true", !Enabled() && strings.Contains(read(t, AutostartFile()), "Hidden=true"))
 	_, _ = Install(&on)
@@ -51,4 +51,6 @@ func TestAppstart(t *testing.T) {
 	check("uninstall removes both entries", !exists(MenuFile()) && !exists(AutostartFile()))
 	check("quoting escapes what the Exec key reserves",
 		ExecQuote(`/a b/$x"y%`) == `"/a b/\\$x\\"y%%"`, ExecQuote(`/a b/$x"y%`))
+	check("a plain path stays bare, for xdg-open's generic mode",
+		ExecQuote("/home/u/.local/share/aria-download-manager/open") == "/home/u/.local/share/aria-download-manager/open")
 }
