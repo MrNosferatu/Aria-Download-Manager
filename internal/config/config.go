@@ -137,6 +137,8 @@ func Defaults() map[string]any {
 			"auto_copy":   true,
 			"copy_dir":    "",
 			"connections": 8,
+			// Off: deleting on the phone is asked for, never assumed.
+			"delete_after_copy": false,
 		},
 		"desktop": map[string]any{
 			"float_windows": true,

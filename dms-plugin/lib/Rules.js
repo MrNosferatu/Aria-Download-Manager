@@ -14,12 +14,18 @@ var ACTION_WORDS = {
     "move_to_back": "move it to the back of the queue",
     "log_only": "only log it",
     "extract": "extract it",
-    "run": "run a command"
+    "run": "run a command",
+    "delete_from_phone": "delete it from the phone"
 }
 
-// A rule that fires once, when a download finishes (internal/rules: event finished).
+// A rule that fires once for a download: when it finishes, or when it has been
+// copied here from the phone (internal/rules: event finished, copied).
 function isFinish(rule) {
-    return !!(rule && rule.when && rule.when.event === "finished")
+    return !!(rule && rule.when && rule.when.event === "finished") || isCopied(rule)
+}
+
+function isCopied(rule) {
+    return !!(rule && rule.when && rule.when.event === "copied")
 }
 
 // The file types a finish rule can be limited to, by the sorting lists.
@@ -65,7 +71,7 @@ function summary(rule) {
             did += ", then delete the archive"
         if (rule.action === "run" && rule.command)
             did = "run " + rule.command
-        return "When " + what + " finishes → " + did
+        return "When " + what + (isCopied(rule) ? " is copied from the phone → " : " finishes → ") + did
     }
     var lead = []
     if (when.torrent_only)
@@ -101,6 +107,9 @@ var ACTION_LABELS = ["Pause, then resume", "Force pause, then resume", "Remove a
 // …and a finish rule's.
 var FINISH_VALUES = ["extract", "run", "log_only"]
 var FINISH_LABELS = ["Extract it", "Run a command", "Only log it"]
+// …and one's for a download copied from the phone.
+var COPIED_VALUES = ["delete_from_phone", "log_only"]
+var COPIED_LABELS = ["Delete it from the phone", "Only log it"]
 
 function resumes(action) {
     return (action || "pause_resume") === "pause_resume" || action === "force_pause_resume"
@@ -288,6 +297,19 @@ var TEMPLATES = [
         }
     },
     {
+        "icon": "phonelink_erase",
+        "title": "Free up the phone",
+        "rule": {
+            "name": "Delete from phone",
+            "enabled": true,
+            "description": "Delete a download from the phone once it is copied here",
+            "when": {
+                "event": "copied"
+            },
+            "action": "delete_from_phone"
+        }
+    },
+    {
         "icon": "bedtime",
         "title": "Slow down big files",
         "rule": {
@@ -319,7 +341,8 @@ var ACTION_DONE = {
     "move_to_back": "moved to the back of the queue",
     "log_only": "logged",
     "extract": "extracted",
-    "run": "command run"
+    "run": "command run",
+    "delete_from_phone": "deleted from the phone"
 }
 
 // A download's "Actions on this download" (board 3): one line per action and

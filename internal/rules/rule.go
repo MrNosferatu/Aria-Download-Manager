@@ -17,6 +17,9 @@ type Rule struct {
 	When   When
 	// Finish: fires once when a download finishes (when: {event: finished}).
 	Finish bool
+	// Copied: fires once when a download has been copied here from the phone
+	// (when: {event: copied}).
+	Copied bool
 
 	Cooldown     float64 // cooldown_seconds
 	MaxTriggers  int     // max_triggers, 0 = no limit
@@ -65,6 +68,7 @@ func Parse(m map[string]any) *Rule {
 		DeleteArchive: pyx.Truthy(m["delete_archive"]),
 		Command:       pyx.StrOr(orNil(m["command"]), ""),
 		Finish:        IsFinishRule(m),
+		Copied:        IsCopiedRule(m),
 	}
 	if r.Active {
 		r.Name = pyx.Str(m["name"])

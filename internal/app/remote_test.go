@@ -324,6 +324,53 @@ func TestRemote(t *testing.T) {
 	st, _ = call("POST", "/api/download/"+small+"/copy", nil)
 	c.Check("copy on request", st == 200 && wait(10, func() bool { return testkit.Truthy(rem(small)["copied"]) }))
 
+	// ---- deleted from the phone once copied here
+	phoneCopy := func(name string) (gid, onPhone string) {
+		_, b := call("POST", "/api/intake/add", map[string]any{"url": baseURL + "/small.bin", "target": "phone", "filename": name})
+		gid = gidOf(b)
+		c.Check(name+" finishes on the phone", wait(10, func() bool { return field(gid, "status") == "complete" }), row(gid))
+		return gid, testkit.S(jobOf(gid)["path"])
+	}
+	gone := func(gid, onPhone string) bool {
+		_, err := os.Stat(onPhone)
+		return row(gid) == nil && jobOf(gid) == nil && os.IsNotExist(err)
+	}
+	here := func(name string) bool {
+		got, _ := os.ReadFile(filepath.Join(tmp, "copies", name))
+		return string(got) == string(files["small.bin"])
+	}
+	st, body = call("POST", "/api/remote/settings", map[string]any{"delete_after_copy": true})
+	c.Check("delete after copy is saved", st == 200 && body["delete_after_copy"] == true, body)
+	dg, dp := phoneCopy("once.bin")
+	time.Sleep(500 * time.Millisecond)
+	_, statErr = os.Stat(dp)
+	c.Check("not copied yet: it stays on the phone", statErr == nil && row(dg) != nil)
+	agent.Do(func() { agent.DeleteAfterCopy = true }) // the phone's own switch too: no complaint
+	call("POST", "/api/download/"+dg+"/copy", nil)
+	c.Check("once copied it is deleted from the phone", wait(10, func() bool { return gone(dg, dp) }), row(dg), jobOf(dg))
+	c.Check("and is here, whole", here("once.bin"))
+	agent.Do(func() { agent.DeleteAfterCopy = false })
+	dg, dp = phoneCopy("blocked.bin")
+	_ = os.Chmod(filepath.Join(tmp, "copies"), 0o555)
+	call("POST", "/api/download/"+dg+"/copy", nil)
+	time.Sleep(time.Second)
+	_ = os.Chmod(filepath.Join(tmp, "copies"), 0o755)
+	_, statErr = os.Stat(dp)
+	c.Check("a copy that could not be written deletes nothing", statErr == nil && row(dg) != nil)
+
+	call("POST", "/api/remote/settings", map[string]any{"delete_after_copy": false})
+	st, body = call("POST", "/api/rules", map[string]any{"enabled": true, "rules": []any{map[string]any{"name": "free the phone",
+		"enabled": true, "when": map[string]any{"event": "copied", "name_matches": "^act"}, "action": "delete_from_phone"}}})
+	c.Check("the same as an action", st == 200, body)
+	dg, dp = phoneCopy("act.bin")
+	kg, kp := phoneCopy("keep.bin")
+	call("POST", "/api/download/"+kg+"/copy", nil)
+	call("POST", "/api/download/"+dg+"/copy", nil)
+	c.Check("the action deletes what it matches", wait(10, func() bool { return gone(dg, dp) }) && here("act.bin"), row(dg))
+	c.Check("and leaves the rest", wait(10, func() bool { return testkit.Truthy(rem(kg)["copied"]) }) && !gone(kg, kp) && here("keep.bin"))
+	c.Check("the log says so", m.Logged("[free the phone] deleted from the phone: act.bin"))
+	call("POST", "/api/rules", map[string]any{"enabled": false, "rules": []any{}})
+
 	// ---- pairing from a QR code the computer shows
 	saved := remote.LanAddresses
 	remote.LanAddresses = func() []string { return []string{"127.0.0.1"} } // the test's only network

@@ -121,6 +121,8 @@ func New(cfg *config.Config) *App {
 	a.Poller.AddSource(a.QB.Poll)
 	remote.AppVersion = Version
 	a.Remote = remote.NewEngine(cfg, config.StateDir(), a.Event, a.Poller.Poke)
+	a.Rules.PhoneDelete = a.Remote.DeleteCopied
+	a.Remote.OnCopied = func(dl *state.Row) { a.Rules.Copied(context.Background(), dl) }
 	a.Poller.AddRemoteSource(a.Remote.Rows)
 	a.Poller.AddExtra("remote", extra(a.Remote.PublicState))
 	a.Session = session.New(filepath.Join(config.StateDir(), "session.json"), a.Event)

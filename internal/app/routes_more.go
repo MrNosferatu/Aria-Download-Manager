@@ -217,7 +217,7 @@ func (a *App) aria2Unfinished(ctx context.Context) ([]*state.Row, error) {
 var remoteSettings = []struct {
 	key    string
 	isBool bool
-}{{"auto_copy", true}, {"copy_dir", false}, {"folder", false}, {"send_to", false}, {"relay", false}, {"relay_token", false}}
+}{{"auto_copy", true}, {"delete_after_copy", true}, {"copy_dir", false}, {"folder", false}, {"send_to", false}, {"relay", false}, {"relay_token", false}}
 
 func (a *App) remoteSettingsView() map[string]any {
 	sec := a.Cfg.View().Remote.Saved

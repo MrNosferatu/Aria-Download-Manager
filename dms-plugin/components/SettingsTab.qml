@@ -1831,6 +1831,41 @@ Item {
                         }
                     }
 
+                    Item {
+                        width: parent.width
+                        height: 40
+
+                        Column {
+                            anchors.left: parent.left
+                            anchors.right: deleteSwitch.left
+                            anchors.rightMargin: 8
+                            anchors.verticalCenter: parent.verticalCenter
+
+                            StyledText {
+                                text: "Delete from the phone once copied"
+                                font.pixelSize: Theme.fontSizeSmall + 1
+                                color: Theme.surfaceText
+                            }
+
+                            StyledText {
+                                width: parent.width
+                                wrapMode: Text.WordWrap
+                                text: "Files and all, after every file has arrived here and been checked."
+                                font.pixelSize: Theme.fontSizeSmall - 1
+                                color: Theme.surfaceVariantText
+                            }
+                        }
+
+                        BoolSwitch {
+                            id: deleteSwitch
+
+                            anchors.right: parent.right
+                            anchors.verticalCenter: parent.verticalCenter
+                            checked: tab.phoneSet.delete_after_copy === true
+                            onToggled: value => tab.savePhone({"delete_after_copy": value})
+                        }
+                    }
+
                     Column {
                         width: parent.width
                         spacing: 4

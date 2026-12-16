@@ -25,10 +25,16 @@ import (
 )
 
 // Actions a rule can take.
-var Actions = []string{"pause_resume", "force_pause_resume", "restart", "set_option", "stop", MoveToBack, "log_only", "extract", "run"}
+var Actions = []string{"pause_resume", "force_pause_resume", "restart", "set_option", "stop", MoveToBack, "log_only", "extract", "run", DeleteFromPhone}
 
 // FinishActions: what a rule for finished downloads can do.
 var FinishActions = []string{"extract", "run", "log_only"}
+
+// DeleteFromPhone deletes a download copied here from the phone.
+const DeleteFromPhone = "delete_from_phone"
+
+// CopiedActions: what a rule for downloads copied from the phone can do.
+var CopiedActions = []string{DeleteFromPhone, "log_only"}
 
 // SpeedSources for rules_speed_source / when.speed_source.
 var SpeedSources = []string{"aria2", "measured", "hybrid"}
@@ -44,6 +50,7 @@ var ActionPhrases = map[string]string{
 	"log_only":           "noted",
 	"extract":            "extracted",
 	"run":                "ran its command for",
+	DeleteFromPhone:      "deleted from the phone:",
 }
 
 func contains(l []string, s string) bool {
@@ -58,6 +65,11 @@ func contains(l []string, s string) bool {
 // IsFinishRule: fires when a download finishes.
 func IsFinishRule(rule map[string]any) bool {
 	return pyx.StrOr(orNil(pyx.M(rule["when"])["event"]), "") == "finished"
+}
+
+// IsCopiedRule: fires when a download has been copied here from the phone.
+func IsCopiedRule(rule map[string]any) bool {
+	return pyx.StrOr(orNil(pyx.M(rule["when"])["event"]), "") == "copied"
 }
 
 func orNil(v any) any {
@@ -129,6 +141,8 @@ type Engine struct {
 	// QBMove puts a qBittorrent torrent at the bottom of its queue (set by
 	// the app).
 	QBMove func(ctx context.Context, gid string) error
+	// PhoneDelete deletes a copied download from the phone (set by the app).
+	PhoneDelete func(gid string) (string, error)
 }
 
 // New makes an engine.
@@ -219,6 +233,16 @@ func Validate(rule map[string]any) []string {
 		}
 		checkRE()
 		return problems
+	}
+	if IsCopiedRule(rule) {
+		if !contains(CopiedActions, actionS) {
+			problems = append(problems, "a rule for downloads copied from the phone can only "+strings.Join(CopiedActions, ", "))
+		}
+		checkRE()
+		return problems
+	}
+	if actionS == DeleteFromPhone {
+		problems = append(problems, actionS+" is for downloads copied from the phone (when: event: copied)")
 	}
 	if actionS == "extract" || actionS == "run" {
 		problems = append(problems, actionS+" is for finished downloads (when: event: finished)")
@@ -394,6 +418,21 @@ func (e *Engine) checkFinished(ctx context.Context, rows []*state.Row, rules []*
 	}
 }
 
+// Copied fires the rules for a download just copied here from the phone.
+func (e *Engine) Copied(ctx context.Context, dl *state.Row) {
+	if !e.Enabled() {
+		return
+	}
+	dl = dl.Copy()
+	// A phone's row says what it is in its job, not as aria2's do.
+	dl.IsTorrent = dl.IsTorrent || dl.Job != nil && dl.Job.Kind == "torrent"
+	for _, rule := range e.ActiveRules() {
+		if rule.Copied && e.finishMatches(&rule.When, dl) {
+			e.runAction(ctx, rule, judged{dl, dl.DownloadSpeed, nil}, &trackState{triggers: 1, lastTrigger: state.Now()})
+		}
+	}
+}
+
 // Evaluate judges one snapshot.
 func (e *Engine) Evaluate(ctx context.Context, snapshot *state.Snapshot, dt float64) {
 	now := snapshot.TS
@@ -420,7 +459,7 @@ func (e *Engine) Evaluate(ctx context.Context, snapshot *state.Snapshot, dt floa
 	e.checkFinished(ctx, aria, rules)
 	live := []*Rule{}
 	for _, r := range rules {
-		if !r.Finish {
+		if !r.Finish && !r.Copied {
 			live = append(live, r)
 		}
 	}
@@ -589,6 +628,11 @@ func (e *Engine) dispatch(ctx context.Context, rule *Rule, action string, dl jud
 		return e.restart(ctx, gid)
 	case MoveToBack:
 		return e.moveToBack(ctx, dl)
+	case DeleteFromPhone:
+		if e.PhoneDelete == nil {
+			return "", errors.New("the phone is not available")
+		}
+		return e.PhoneDelete(gid)
 	case "extract", "run":
 		if e.Finisher == nil {
 			return "", errors.New("finish actions are not available")

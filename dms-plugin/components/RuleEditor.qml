@@ -41,6 +41,9 @@ Rectangle {
     readonly property string action: rule.action || "pause_resume"
     //: It fires once, when a download finishes, instead of on a speed.
     readonly property bool finishing: Rules.isFinish(rule)
+    readonly property bool copied: Rules.isCopied(rule)
+    //: The trigger: 0 speed, 1 on finish, 2 copied from the phone.
+    readonly property int triggerIndex: copied ? 2 : (finishing ? 1 : 0)
 
     function value(path) {
         const v = Fmt.getPath(editor.rule, path)
@@ -110,10 +113,11 @@ Rectangle {
     }
 
     // ---- trigger --------------------------------------------------------------
-    //: Slows down or finishes. What both kinds share (torrents or not, the
-    //: name) is kept; the rest starts over as the other kind's default.
-    function setFinishing(finish) {
-        if (finish === editor.finishing)
+    //: Slows down, finishes or is copied from the phone. What they share
+    //: (torrents or not, the name) is kept; the rest starts over as the new
+    //: one's default.
+    function setTrigger(index) {
+        if (index === editor.triggerIndex)
             return
         patch(r => {
                   const keep = {}
@@ -123,7 +127,10 @@ Rectangle {
                   }
                   for (const k of ["resume_after_seconds", "cooldown_seconds", "max_triggers", "options", "delete_archive", "command"])
                       delete r[k]
-                  if (finish) {
+                  if (index === 2) {
+                      r.when = Object.assign({ "event": "copied" }, keep)
+                      r.action = "delete_from_phone"
+                  } else if (index === 1) {
                       r.when = Object.assign({ "event": "finished", "kinds": ["archive"] }, keep)
                       r.action = "extract"
                   } else {
@@ -644,9 +651,9 @@ Rectangle {
                     Segmented {
                         y: 2
                         color: Theme.surfaceContainerHigh
-                        model: ["Speed", "On finish"]
-                        currentIndex: editor.finishing ? 1 : 0
-                        onPicked: index => editor.setFinishing(index === 1)
+                        model: ["Speed", "On finish", "Copied from phone"]
+                        currentIndex: editor.triggerIndex
+                        onPicked: index => editor.setTrigger(index)
                     }
                 }
 
@@ -654,7 +661,8 @@ Rectangle {
                     width: parent.width
                     visible: editor.finishing
                     wrapMode: Text.WordWrap
-                    text: "Runs once for each download, as soon as it finishes: when aria2 completes it, or when a torrent starts seeding."
+                    text: editor.copied ? "Runs once for each phone download, when all its files have arrived on this computer and been checked."
+                                        : "Runs once for each download, as soon as it finishes: when aria2 completes it, or when a torrent starts seeding."
                     font.pixelSize: Theme.fontSizeSmall
                     color: Theme.surfaceVariantText
                 }
@@ -719,10 +727,10 @@ Rectangle {
                     dirty: editor.changed("action")
 
                     FormSelect {
-                        readonly property var values: editor.finishing ? Rules.FINISH_VALUES : Rules.ACTION_VALUES
+                        readonly property var values: editor.copied ? Rules.COPIED_VALUES : editor.finishing ? Rules.FINISH_VALUES : Rules.ACTION_VALUES
 
                         width: Math.min(280, editor.width - editor.labelWidth - 80)
-                        labels: editor.finishing ? Rules.FINISH_LABELS : Rules.ACTION_LABELS
+                        labels: editor.copied ? Rules.COPIED_LABELS : editor.finishing ? Rules.FINISH_LABELS : Rules.ACTION_LABELS
                         currentIndex: Math.max(0, values.indexOf(editor.action))
                         changed: editor.changed("action")
                         onPicked: index => editor.set("action", values[index])

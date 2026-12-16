@@ -50,6 +50,35 @@ func frow(gid, name, status string, kw ...any) *state.Row {
 	return state.FromMap(r)
 }
 
+func TestCopiedRules(t *testing.T) {
+	e := engineWith(t, `rules:
+  - {name: shows, when: {event: copied, torrent_only: true}, action: delete_from_phone}
+  - {name: "off", enabled: false, when: {event: copied}, action: delete_from_phone}
+`)
+	e.store = state.NewStore(50)
+	var deleted []string
+	e.PhoneDelete = func(gid string) (string, error) { deleted = append(deleted, gid); return "", nil }
+	phone := func(gid, kind string) *state.Row {
+		r := frow(gid, gid, "complete")
+		r.Engine, r.Job = state.EngineRemote, &state.RemoteJob{Kind: kind}
+		return r
+	}
+	ctx := context.Background()
+	e.Copied(ctx, phone("rm-file", ""))
+	e.Copied(ctx, phone("rm-torrent", "torrent"))
+	check(t, "a copied torrent is told by its job", slices.Equal(deleted, []string{"rm-torrent"}), deleted)
+	e.Evaluate(ctx, &state.Snapshot{TS: 1, Downloads: []*state.Row{frow("a", "a", "active")}}, 1)
+	e.Evaluate(ctx, &state.Snapshot{TS: 9, Downloads: []*state.Row{frow("a", "a", "active")}}, 8)
+	time.Sleep(50 * time.Millisecond)
+	check(t, "and never fires on a running download", len(deleted) == 1 && len(e.TriggerLog(-1)) == 1, deleted)
+
+	copied := map[string]any{"event": "copied"}
+	check(t, "it is valid for copied downloads", len(Validate(map[string]any{"name": "x", "when": copied, "action": DeleteFromPhone})) == 0)
+	check(t, "and only for them", len(Validate(map[string]any{"name": "x", "when": map[string]any{"event": "finished"}, "action": DeleteFromPhone})) == 1 &&
+		len(Validate(map[string]any{"name": "x", "when": map[string]any{"speed_below": 1}, "action": DeleteFromPhone})) == 1)
+	check(t, "a copied rule cannot pause", len(Validate(map[string]any{"name": "x", "when": copied, "action": "stop"})) == 1)
+}
+
 func TestFinishRules(t *testing.T) {
 	e := engineWith(t, `rules:
   - name: unzip

@@ -276,6 +276,11 @@ routing:
 #   set_option           apply `options:` to that download (e.g. fewer connections)
 #   stop                 pause and leave it paused
 #   log_only             just record it in the log
+#   delete_from_phone    delete it and its files from the phone; only with
+#                        when: {event: copied}, which fires once a phone
+#                        download has been copied here and checked (kinds,
+#                        min_size, torrent_only, http_only and name_matches
+#                        narrow it down)
 #
 # Safety valves: cooldown_seconds and max_triggers stop a rule from thrashing.
 #
@@ -340,7 +345,8 @@ rules:
 # Downloads on a paired Android phone (Settings → Phone). folder: where on the
 # phone, relative to its download folder (blank: its default). auto_copy: on
 # the same network, copy what this computer sent back here when it is done,
-# into copy_dir (blank: the download folder). send_to: where every download
+# into copy_dir (blank: the download folder). delete_after_copy: once copied here
+# and checked, delete it and its files from the phone. send_to: where every download
 # goes unless the dialog chooses ("" this computer, a paired phone's id, or
 # "phone" for the only one) — captured, dialog or not, added here or in the widget.
 # Pairing with a QR code: while it is shown (5 minutes at most) the manager
@@ -352,6 +358,7 @@ remote:
   send_to: ""
   folder: ""
   auto_copy: true
+  delete_after_copy: false
   copy_dir: ""
   join_port: 7340
   relay: ""

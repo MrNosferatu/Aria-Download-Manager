@@ -1936,6 +1936,7 @@ async function loadPhoneSettings() {
   try {
     const set = await api('/api/remote/settings');
     $('#phone-autocopy').checked = Boolean(set.auto_copy);
+    $('#phone-deletecopied').checked = Boolean(set.delete_after_copy);
     $('#phone-copydir').value = set.copy_dir || '';
     $('#phone-folder').value = set.folder || '';
     // The same setting the extension's Settings page shows (remote.send_to).
@@ -2037,6 +2038,7 @@ function wirePhone() {
   });
   const save = (body) => act('/api/remote/settings', { method: 'POST', body }, 'Saved').catch(() => {});
   $('#phone-autocopy').addEventListener('change', (e) => save({ auto_copy: e.target.checked }));
+  $('#phone-deletecopied').addEventListener('change', (e) => save({ delete_after_copy: e.target.checked }));
   $('#phone-copydir').addEventListener('change', (e) => save({ copy_dir: e.target.value.trim() }));
   $('#phone-folder').addEventListener('change', (e) => save({ folder: e.target.value.trim() }));
   $('#phone-sendto').addEventListener('change', (e) => save({ send_to: e.target.value }));
@@ -3248,6 +3250,7 @@ const ACTION_LABEL = {
   log_only: 'Only log it',
   extract: 'Extract it',
   run: 'Run a command',
+  delete_from_phone: 'Delete it from the phone',
 };
 const ACTIONS = Object.keys(ACTION_LABEL);
 const actionLabel = (value) => ACTION_LABEL[value] || String(value || '').replace(/_/g, ' ');
@@ -3276,6 +3279,7 @@ const ACTION_WORDS = {
   log_only: 'only log it',
   extract: 'extract it',
   run: 'run a command',
+  delete_from_phone: 'delete it from the phone',
 };
 const ACTION_DONE = {
   pause_resume: 'paused and resumed',
@@ -3287,15 +3291,19 @@ const ACTION_DONE = {
   log_only: 'logged',
   extract: 'extracted',
   run: 'command run',
+  delete_from_phone: 'deleted from the phone',
 };
 const RESUMES = new Set(['pause_resume', 'force_pause_resume']);
 
 // The editor's choices (board 2), worded as the DankBar's (dms-plugin/lib/Rules.js).
 const RULE_STATUSES = [['active', 'Active'], ['waiting', 'Queued'], ['paused', 'Paused']];
 const RULE_ACTIONS = ['pause_resume', 'force_pause_resume', 'restart', 'set_option', 'stop', 'move_to_back', 'log_only'];
-// An action that fires when a download finishes (the manager's internal/finishing).
+// An action that fires once for a download: when it finishes (the manager's
+// internal/finishing), or when it has been copied here from the phone.
 const FINISH_ACTIONS = ['extract', 'run', 'log_only'];
-const isFinishRule = (rule) => rule?.when?.event === 'finished';
+const COPIED_ACTIONS = ['delete_from_phone', 'log_only'];
+const isCopiedRule = (rule) => rule?.when?.event === 'copied';
+const isFinishRule = (rule) => rule?.when?.event === 'finished' || isCopiedRule(rule);
 // The file types a finish rule can be limited to, by the sorting lists.
 const RULE_KINDS = [['', 'Any'], ['archive', 'Archives'], ['video', 'Video'], ['music', 'Music'], ['image', 'Images']];
 const KIND_NOUNS = { archive: 'an archive', video: 'a video', music: 'a music file', image: 'an image' };
@@ -3416,6 +3424,9 @@ const RULE_TEMPLATES = [
   { icon: 'zip', title: 'Extract archives when done', rule: {
     name: 'Extract archives', enabled: true, description: 'Extract archives as soon as they finish downloading',
     when: { event: 'finished', kinds: ['archive'] }, action: 'extract', delete_archive: false } },
+  { icon: 'phone', title: 'Free up the phone', rule: {
+    name: 'Delete from phone', enabled: true, description: 'Delete a download from the phone once it is copied here',
+    when: { event: 'copied' }, action: 'delete_from_phone' } },
   { icon: 'down', title: 'Slow down big files', rule: {
     name: 'Slow ISOs', enabled: true, description: 'Keep disk images from taking the whole line',
     when: { statuses: ['active'], name_matches: '\\.iso$', speed_above: 2097152, for_seconds: 5 },
@@ -3446,7 +3457,7 @@ function ruleSummary(rule) {
     let action = ACTION_WORDS[rule.action] || actionLabel(rule.action);
     if (rule.action === 'extract' && rule.delete_archive) action += ', then delete the archive';
     if (rule.action === 'run' && rule.command) action = `run ${rule.command}`;
-    return `When ${what} finishes → ${action}`;
+    return `When ${what} ${isCopiedRule(rule) ? 'is copied from the phone' : 'finishes'} → ${action}`;
   }
   const lead = [];
   if (when.torrent_only) lead.push('Torrents');
@@ -3849,6 +3860,7 @@ function ruleForm(rule, index, card) {
   };
 
   const finishing = isFinishRule(rule);
+  const copied = isCopiedRule(rule);
   // ---- applies to
   const applies = group('Applies to');
   const statuses = rule.when.statuses || ['active'];
@@ -3909,18 +3921,22 @@ function ruleForm(rule, index, card) {
   const fires = el('div', 'seg seg-sm');
   fires.setAttribute('role', 'group');
   fires.setAttribute('aria-label', 'Trigger type');
-  ['Speed', 'On finish'].forEach((label, i) => {
+  const firesOn = copied ? 2 : finishing ? 1 : 0;
+  ['Speed', 'On finish', 'Copied from phone'].forEach((label, i) => {
     const btn = el('button', '', label);
     btn.type = 'button';
-    btn.setAttribute('aria-pressed', String((i === 1) === finishing));
+    btn.setAttribute('aria-pressed', String(i === firesOn));
     btn.addEventListener('click', () => {
-      if ((i === 1) === finishing) return;
-      // Keep what both kinds share (torrents or not, the name); the rest
-      // starts over as the other kind's sensible default.
+      if (i === firesOn) return;
+      // Keep what they share (torrents or not, the name); the rest
+      // starts over as the new one's sensible default.
       const keep = {};
       for (const k of ['torrent_only', 'http_only', 'name_matches']) if (k in rule.when) keep[k] = rule.when[k];
       for (const k of ['resume_after_seconds', 'cooldown_seconds', 'max_triggers', 'options', 'delete_archive', 'command']) delete rule[k];
-      if (i === 1) {
+      if (i === 2) {
+        rule.when = { event: 'copied', ...keep };
+        rule.action = 'delete_from_phone';
+      } else if (i === 1) {
         rule.when = { event: 'finished', kinds: ['archive'], ...keep };
         rule.action = 'extract';
       } else {
@@ -3934,7 +3950,9 @@ function ruleForm(rule, index, card) {
   });
   row(trigger, 'Type', ['when.event'], [], fires);
   if (finishing) {
-    trigger.append(words('Runs once for each download, as soon as it finishes: when aria2 completes it, or when a torrent starts seeding.', 'hint'));
+    trigger.append(words(copied
+      ? 'Runs once for each phone download, when all its files have arrived on this computer and been checked.'
+      : 'Runs once for each download, as soon as it finishes: when aria2 completes it, or when a torrent starts seeding.', 'hint'));
   }
   const above = blank(rule.when.speed_below) && !blank(rule.when.speed_above);
   const speedKey = above ? 'speed_above' : 'speed_below';
@@ -3960,7 +3978,7 @@ function ruleForm(rule, index, card) {
   // ---- then
   const then = group('Then');
   const action = rule.action || 'pause_resume';
-  const choices = finishing ? FINISH_ACTIONS : RULE_ACTIONS;
+  const choices = copied ? COPIED_ACTIONS : finishing ? FINISH_ACTIONS : RULE_ACTIONS;
   row(then, 'Do', ['action'], [],
     select(choices.map(actionLabel), Math.max(0, choices.indexOf(action)), (i) => set('action', choices[i], true), 'action', 'fwide'));
   if (finishing && action === 'extract') {

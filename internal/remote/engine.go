@@ -232,6 +232,9 @@ type copyJob struct {
 	file    *string
 	rest    []planItem
 	done    int
+	err     error // writing it here failed
+	short   bool  // not all of the download is in the plan
+	unsure  bool  // a file came without its checksum
 }
 
 // EventFunc reports to the event log.
@@ -243,6 +246,9 @@ type Engine struct {
 	dir     string
 	onEvent EventFunc
 	Poke    func()
+	// OnCopied hears of every download copied back whole and checked (set by
+	// the app before Start).
+	OnCopied func(dl *state.Row)
 
 	mu        sync.Mutex
 	Me        *Identity
@@ -760,6 +766,12 @@ func (e *Engine) handle(dev *Device, kind string, body map[string]any, via strin
 		dev.Pending.pop(id)
 		delete(dev.Removing, id)
 	case "error":
+		// A command for a download that went meanwhile (the phone deletes copied
+		// ones itself when set to): it is gone, as asked.
+		if id := pyx.Str(body["message"]); body["code"] == "unknown_job" && dev.Copied[id] != "" {
+			delete(dev.Removing, id)
+			return
+		}
 		e.event("warn", fmt.Sprintf("%s: %s", dev.Name, pyx.Str(orAny(body["message"], body["code"]))))
 	case "file.chunk":
 		e.onChunk(dev, body)
@@ -993,6 +1005,11 @@ func (e *Engine) Remove(gid string, deleteFiles bool) error {
 	if err != nil {
 		return err
 	}
+	e.removeLocked(dev, jobID, deleteFiles)
+	return nil
+}
+
+func (e *Engine) removeLocked(dev *Device, jobID string, deleteFiles bool) {
 	job, _ := dev.Jobs.get(jobID)
 	if deleteFiles || job["status"] != "done" {
 		e.send(dev, "cmd.cancel", map[string]any{"job_ids": []any{jobID}, "delete_file": deleteFiles}, false, false)
@@ -1001,7 +1018,6 @@ func (e *Engine) Remove(gid string, deleteFiles bool) error {
 	dev.Removing[jobID] = true
 	dev.Pending.pop(jobID)
 	go e.Poke()
-	return nil
 }
 
 // Refresh gives a phone download a new URL.
@@ -1109,7 +1125,8 @@ func (e *Engine) startCopy(dev *Device, jobID string, quiet bool) {
 			return
 		}
 		first := plan[0].file
-		c = &copyJob{jobID: jobID, final: plan[0].dest, part: plan[0].dest + ".part", file: &first, rest: plan[1:]}
+		c = &copyJob{jobID: jobID, final: plan[0].dest, part: plan[0].dest + ".part", file: &first, rest: plan[1:],
+			short: len(plan) < len(pyx.L(job["files"]))}
 	} else {
 		final := freeName(filepath.Join(folder, name))
 		c = &copyJob{jobID: jobID, final: final, part: final + ".part"}
@@ -1162,7 +1179,9 @@ func (e *Engine) onChunk(dev *Device, body map[string]any) {
 	if err != nil {
 		return
 	}
-	_, _ = c.fh.Write(data)
+	if _, err := c.fh.Write(data); err != nil && c.err == nil {
+		c.err = err
+	}
 	c.sha.Write(data)
 	c.offset += int64(len(data))
 }
@@ -1181,10 +1200,16 @@ func (e *Engine) onEnd(dev *Device, body map[string]any) {
 	}
 	size := pyx.IntOr(orNil(body["size"], int64(-1)), -1)
 	ok := size == c.offset && (!pyx.Truthy(body["sha256"]) || body["sha256"] == hex.EncodeToString(c.sha.Sum(nil)))
-	c.fh.Close()
+	if err := c.fh.Close(); err != nil && c.err == nil {
+		c.err = err
+	}
 	c.fh = nil
+	if ok && c.err == nil {
+		c.err = os.Rename(c.part, c.final)
+	}
+	ok = ok && c.err == nil
+	c.unsure = c.unsure || !pyx.Truthy(body["sha256"])
 	if ok && len(c.rest) > 0 {
-		_ = os.Rename(c.part, c.final)
 		c.done++
 		next := c.rest[0]
 		c.rest = c.rest[1:]
@@ -1207,7 +1232,6 @@ func (e *Engine) onEnd(dev *Device, body map[string]any) {
 	}
 	delete(e.copies, c.jobID)
 	if ok {
-		_ = os.Rename(c.part, c.final)
 		if c.file != nil {
 			top := torrentTop(c.final, *c.file)
 			dev.Copied[c.jobID] = top
@@ -1218,9 +1242,62 @@ func (e *Engine) onEnd(dev *Device, body map[string]any) {
 		}
 	} else {
 		_ = os.Remove(c.part)
-		e.event("error", fmt.Sprintf("Copying %s from %s failed: the file did not match", filepath.Base(c.final), dev.Name))
+		why := "the file did not match"
+		if c.err != nil {
+			why = c.err.Error()
+		}
+		e.event("error", fmt.Sprintf("Copying %s from %s failed: %s", filepath.Base(c.final), dev.Name, why))
 	}
-	e.send(dev, "file.done", map[string]any{"job_id": c.jobID, "ok": ok}, false, false)
+	// "ok" lets a phone set to delete copied files do so: only for a whole copy.
+	whole := ok && !c.short && !c.unsure
+	e.send(dev, "file.done", map[string]any{"job_id": c.jobID, "ok": whole}, false, false)
+	if whole {
+		e.copied(dev, c.jobID)
+	}
+}
+
+// copied: a download is here whole. Deletes the phone's copy when Settings
+// says so, and tells OnCopied (the "copied from the phone" actions).
+func (e *Engine) copied(dev *Device, jobID string) {
+	job, ok := dev.Jobs.get(jobID)
+	if !ok {
+		return
+	}
+	row := e.row(dev, jobID, job, linkState(dev))
+	if e.cfg.View().Remote.DeleteAfterCopy && e.deleteCopied(dev, jobID) {
+		e.event("info", fmt.Sprintf("Deleted %s from %s: it is copied here", row.Name, orStr(dev.Name, dev.ID)))
+	}
+	if e.OnCopied != nil {
+		go e.OnCopied(row)
+	}
+}
+
+// deleteCopied deletes a copied download and its files on the phone; false
+// when it is gone already.
+func (e *Engine) deleteCopied(dev *Device, jobID string) bool {
+	if _, ok := dev.Jobs.get(jobID); !ok || dev.Removing[jobID] {
+		return false
+	}
+	e.removeLocked(dev, jobID, true)
+	return true
+}
+
+// DeleteCopied deletes a download from the phone, files and all, once it is
+// copied here; says what it did.
+func (e *Engine) DeleteCopied(gid string) (string, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	dev, jobID, err := e.locate(gid)
+	if err != nil {
+		return "already gone", nil
+	}
+	if dev.Copied[jobID] == "" {
+		return "", rerr(409, "it is not copied here yet")
+	}
+	if !e.deleteCopied(dev, jobID) {
+		return "already gone", nil
+	}
+	return "", nil
 }
 
 func (e *Engine) dropCopy(jobID string) {
