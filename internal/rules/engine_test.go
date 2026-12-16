@@ -47,25 +47,25 @@ func TestRuleTiming(t *testing.T) {
 	now := 1000.0
 	queuedLongAgo := &tracker{firstSeen: now - 600, activeSince: now - 1}
 	check(t, "a just-started download is inside its grace period even after a long wait",
-		!e.matches(when, row(nil), queuedLongAgo, now))
+		!e.matches(w(when), row(nil), queuedLongAgo, now))
 	runningAWhile := &tracker{firstSeen: now - 600, activeSince: now - 30}
 	check(t, "a download that has been running past the grace period is judged",
-		e.matches(when, row(nil), runningAWhile, now))
+		e.matches(w(when), row(nil), runningAWhile, now))
 	check(t, "a queued download is never matched",
-		!e.matches(when, row(map[string]any{"status": "waiting"}), runningAWhile, now))
+		!e.matches(w(when), row(map[string]any{"status": "waiting"}), runningAWhile, now))
 	check(t, "a paused download is never matched",
-		!e.matches(when, row(map[string]any{"status": "paused"}), runningAWhile, now))
+		!e.matches(w(when), row(map[string]any{"status": "paused"}), runningAWhile, now))
 
 	lagging := row(map[string]any{"downloadSpeed": int64(5_000_000), "measuredSpeed": int64(0)})
 	check(t, "the measured delta is used by default, so a stall is seen at once",
-		e.matches(when, lagging, runningAWhile, now))
+		e.matches(w(when), lagging, runningAWhile, now))
 	aria := with(when, "speed_source", "aria2")
-	check(t, "speed_source: aria2 opts back into the smoothed average", !e.matches(aria, lagging, runningAWhile, now))
-	check(t, "measured speed is what gets reported for a trigger", e.SpeedOf(lagging, when) == int64(0))
+	check(t, "speed_source: aria2 opts back into the smoothed average", !e.matches(w(aria), lagging, runningAWhile, now))
+	check(t, "measured speed is what gets reported for a trigger", e.SpeedOf(lagging, w(when)) == int64(0))
 	check(t, "aria2's figure is reported when asked for",
-		e.SpeedOf(lagging, map[string]any{"speed_source": "aria2"}) == int64(5_000_000))
+		e.SpeedOf(lagging, w(map[string]any{"speed_source": "aria2"})) == int64(5_000_000))
 	check(t, "a missing measurement falls back to aria2's number",
-		e.SpeedOf(row(map[string]any{"downloadSpeed": int64(1234)}), when) == int64(1234))
+		e.SpeedOf(row(map[string]any{"downloadSpeed": int64(1234)}), w(when)) == int64(1234))
 }
 
 func TestSpeedSources(t *testing.T) {
@@ -74,22 +74,22 @@ func TestSpeedSources(t *testing.T) {
 	fresh := state.FromMap(map[string]any{"downloadSpeed": int64(5_000_000), "measuredSpeed": nil})
 	src := func(s string) map[string]any { return map[string]any{"speed_source": s} }
 	check(t, "hybrid is the default", e.SpeedSource(nil) == "hybrid")
-	check(t, "an unknown value falls back to hybrid", e.SpeedSource(src("nonsense")) == "hybrid")
-	check(t, "aria2 source reports aria2's average", e.SpeedOf(lagging, src("aria2")) == int64(5_000_000))
-	check(t, "measured source reports the write speed", e.SpeedOf(lagging, src("measured")) == int64(0))
-	check(t, "measured source reports unknown when there is no sample yet", e.SpeedOf(fresh, src("measured")) == nil)
-	check(t, "hybrid prefers the measurement", e.SpeedOf(lagging, src("hybrid")) == int64(0))
-	check(t, "hybrid falls back to aria2 without a measurement", e.SpeedOf(fresh, src("hybrid")) == int64(5_000_000))
+	check(t, "an unknown value falls back to hybrid", e.SpeedSource(w(src("nonsense"))) == "hybrid")
+	check(t, "aria2 source reports aria2's average", e.SpeedOf(lagging, w(src("aria2"))) == int64(5_000_000))
+	check(t, "measured source reports the write speed", e.SpeedOf(lagging, w(src("measured"))) == int64(0))
+	check(t, "measured source reports unknown when there is no sample yet", e.SpeedOf(fresh, w(src("measured"))) == nil)
+	check(t, "hybrid prefers the measurement", e.SpeedOf(lagging, w(src("hybrid"))) == int64(0))
+	check(t, "hybrid falls back to aria2 without a measurement", e.SpeedOf(fresh, w(src("hybrid"))) == int64(5_000_000))
 
 	g := engineWith(t, "rules_speed_source: aria2\n")
 	check(t, "the global setting applies when a rule says nothing", g.SpeedOf(lagging, nil) == int64(5_000_000))
-	check(t, "a rule overrides the global setting", g.SpeedOf(lagging, src("measured")) == int64(0))
+	check(t, "a rule overrides the global setting", g.SpeedOf(lagging, w(src("measured"))) == int64(0))
 
 	tr := &tracker{firstSeen: 0, activeSince: 1}
 	r := row(map[string]any{"progress": 5.0, "downloadSpeed": fresh.DownloadSpeed, "measuredSpeed": nil})
 	strict := map[string]any{"statuses": []any{"active"}, "speed_below": int64(1000),
 		"speed_source": "measured", "min_age_seconds": int64(0)}
-	check(t, "a rule does not fire while the measured speed is unknown", !e.matches(strict, r, tr, 100))
+	check(t, "a rule does not fire while the measured speed is unknown", !e.matches(w(strict), r, tr, 100))
 }
 
 func TestRuleDownloadType(t *testing.T) {
@@ -100,11 +100,11 @@ func TestRuleDownloadType(t *testing.T) {
 	torrent := state.FromMap(torrentMap)
 	plain := state.FromMap(with(with(torrentMap, "isTorrent", false), "name", "a.bin"))
 	both := map[string]any{"statuses": []any{"active"}}
-	check(t, "by default a rule judges either kind", e.matches(both, torrent, tr, 1e6) && e.matches(both, plain, tr, 1e6))
+	check(t, "by default a rule judges either kind", e.matches(w(both), torrent, tr, 1e6) && e.matches(w(both), plain, tr, 1e6))
 	onlyT := with(both, "torrent_only", true)
-	check(t, "torrents only skips a plain download", e.matches(onlyT, torrent, tr, 1e6) && !e.matches(onlyT, plain, tr, 1e6))
+	check(t, "torrents only skips a plain download", e.matches(w(onlyT), torrent, tr, 1e6) && !e.matches(w(onlyT), plain, tr, 1e6))
 	onlyP := with(both, "http_only", true)
-	check(t, "normal downloads only skips a torrent", e.matches(onlyP, plain, tr, 1e6) && !e.matches(onlyP, torrent, tr, 1e6))
+	check(t, "normal downloads only skips a torrent", e.matches(w(onlyP), plain, tr, 1e6) && !e.matches(w(onlyP), torrent, tr, 1e6))
 }
 
 func TestTriggersFor(t *testing.T) {
@@ -151,4 +151,33 @@ func TestMetadataNotTracked(t *testing.T) {
 		keys = append(keys, k)
 	}
 	check(t, "rules skip it, so a stall rule cannot act on it", slices.Equal(keys, []string{"r1"}), keys)
+}
+
+// w is a rule's conditions as written, parsed.
+func w(m map[string]any) *When {
+	x := parseWhen(m)
+	return &x
+}
+
+func TestParse(t *testing.T) {
+	r := Parse(map[string]any{"name": "a", "when": map[string]any{"speed_below": nil, "kinds": []any{5},
+		"statuses": []any{1}, "name_matches": "(", "for_seconds": "x"}})
+	check(t, "defaults", r.Active && r.Action == "log_only" && r.ResumeAfter == 1.5 && r.PreserveSlot && !r.Finish)
+	check(t, "a set but null threshold reads 0", r.When.SpeedBelow != nil && *r.When.SpeedBelow == 0)
+	check(t, "unset thresholds stay unset", r.When.SpeedAbove == nil && r.When.MinSize == nil)
+	check(t, "kinds that are all junk match nothing", r.When.Kinds != nil && len(r.When.Kinds) == 0)
+	check(t, "statuses that are all junk match nothing", len(r.When.Statuses) == 0)
+	check(t, "a bad pattern matches nothing", !r.When.nameOK("x"))
+	check(t, "a non-number wait reads 0", r.When.ForSeconds == 0)
+	check(t, "statuses default to active", slices.Equal(Parse(map[string]any{}).When.Statuses, []string{"active"}))
+	check(t, "switched off", !Parse(map[string]any{"name": "a", "enabled": false}).Active)
+	check(t, "unnamed", !Parse(map[string]any{"enabled": true}).Active)
+	check(t, "finish rule", Parse(map[string]any{"when": map[string]any{"event": "finished"}}).Finish)
+
+	e := engineWith(t, "rules:\n  - {name: one}\n")
+	first := e.ActiveRules()
+	check(t, "parsed once", len(first) == 1 && first[0].Name == "one" && &e.ActiveRules()[0] == &first[0])
+	e.cfg.SetRules([]any{map[string]any{"name": "two"}, map[string]any{"name": "off", "enabled": false}})
+	now := e.ActiveRules()
+	check(t, "a rules change is picked up", len(now) == 1 && now[0].Name == "two", now)
 }

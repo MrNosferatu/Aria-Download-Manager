@@ -18,6 +18,7 @@ import (
 
 	"github.com/MrNosferatu/Aria-Download-Manager/internal/appstart"
 	"github.com/MrNosferatu/Aria-Download-Manager/internal/config"
+	"github.com/MrNosferatu/Aria-Download-Manager/internal/rules"
 	"github.com/MrNosferatu/Aria-Download-Manager/internal/state"
 	"github.com/MrNosferatu/Aria-Download-Manager/internal/testkit"
 	"github.com/MrNosferatu/Aria-Download-Manager/internal/testkit/fakearia2"
@@ -115,7 +116,7 @@ func TestSlotPreservation(t *testing.T) {
 	c.Check("only one download runs to begin with",
 		fake.Status(first.GID) == "active" && fake.Status(second.GID) == "waiting")
 	row := &state.Row{GID: first.GID, DownloadSpeed: 1000, Name: "FIRST.bin"}
-	detail, _ := m.App.Rules.Dispatch(ctx, map[string]any{"resume_after_seconds": 0.5, "preserve_slot": true},
+	detail, _ := m.App.Rules.Dispatch(ctx, rules.Parse(map[string]any{"resume_after_seconds": 0.5, "preserve_slot": true}),
 		"pause_resume", row)
 	time.Sleep(1500 * time.Millisecond)
 	c.Check("the stalled download is running again, not queued", fake.Status(first.GID) == "active",
@@ -133,7 +134,7 @@ func TestSlotPreservation(t *testing.T) {
 	c.Check("only one download is active afterwards", active == 1)
 	c.Check("the action reports what it did with the slot", strings.Contains(detail, "slot"), detail)
 
-	_, _ = m.App.Rules.Dispatch(ctx, map[string]any{"resume_after_seconds": 0.5, "preserve_slot": false},
+	_, _ = m.App.Rules.Dispatch(ctx, rules.Parse(map[string]any{"resume_after_seconds": 0.5, "preserve_slot": false}),
 		"pause_resume", row)
 	time.Sleep(1500 * time.Millisecond)
 	c.Check("preserve_slot: false leaves aria2's own behaviour alone",
