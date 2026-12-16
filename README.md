@@ -162,6 +162,8 @@ Everything is editable in the UI; it is stored in `config.yaml` (created from
 | Key | Default | Meaning |
 | --- | --- | --- |
 | `torrent.engine` | `auto` | `auto` uses qbittorrent-nox when installed, `aria2` keeps torrents on aria2c |
+| `torrent.piece_order` | `together` | qBittorrent: `in-order` fetches one file at a time, `first-last` each file's ends first |
+| `torrent.stalled_to_back.minutes` | `0` | move a torrent stuck below `stalled_to_back.below` (1K) this long to the back of the queue while another waits; 0 = off |
 | `qbittorrent.managed` | `true` | `false` to use a qBittorrent you already run |
 | `aria2.stop_on_exit` | `true` | `false` keeps aria2c downloading after the manager stops |
 | `desktop.float_windows` | `true` | float the download dialog and window on niri / Hyprland / sway |

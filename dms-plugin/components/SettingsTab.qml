@@ -55,6 +55,8 @@ Item {
         ["max-overall-upload-limit", "Upload speed limit", "text", "Torrents only. Blank means no limit"],
         ["slow-mode-limit", "Slow mode speed", "text", "The cap Slow mode (in the menu) puts on every download"],
         ["download-only", "Torrents: download only", "bool", "Never seed: at most 1 B/s up while downloading, and stop the moment it finishes"],
+        ["torrent-piece-order", "Torrents: piece order", "select:together=All files at once,in-order=One file at a time,first-last=First and last pieces first", "qBittorrent only. One file at a time fetches the files in order; first and last pieces first lets a file be opened sooner. Each torrent can change it in its details"],
+        ["torrent-stalled-minutes", "Torrents: move a stalled one back after (min)", "stepper", "When another torrent waits, one below the stalled speed (Advanced → BitTorrent) this long goes to the back of the queue, even with Actions off. 0 = never", 0, 0],
         ["app-autostart", "Start in the tray at login", "bool", "The manager, with its icon in the system tray; click it for this window. Needs Quickshell (GNOME: the AppIndicator extension). Not on DankMaterialShell, where the bar has it"],
         ["continue", "Resume files from other programs", "bool", "Your downloads always resume. On, a file already in the folder with the same name is taken for a partial copy and written over; off, the new one gets a numbered name"]
     ]
@@ -79,7 +81,7 @@ Item {
         },
         {
             "title": "BitTorrent",
-            "options": [["download-only", "Download only, never seed", "bool"], ["torrent-max-active-downloads", "Torrents downloading at once (0 = no limit)", "number"], ["torrent-max-active-seeding", "Torrents seeding at once (0 = no limit)", "number"], ["torrent-max-active", "Torrents active in total (0 = no limit)", "number"], ["follow-torrent", "Start downloaded torrents automatically", "bool"], ["bt-max-peers", "Peers per torrent", "number"], ["seed-ratio", "Seed until this ratio", "text"], ["seed-time", "Seed for this long (min)", "text"], ["enable-dht", "Use DHT", "bool"], ["bt-max-open-files", "Open files at once", "number"]]
+            "options": [["download-only", "Download only, never seed", "bool"], ["torrent-max-active-downloads", "Torrents downloading at once (0 = no limit)", "number"], ["torrent-max-active-seeding", "Torrents seeding at once (0 = no limit)", "number"], ["torrent-max-active", "Torrents active in total (0 = no limit)", "number"], ["torrent-piece-order", "Piece order for new torrents (qBittorrent)", "select:together=All files at once,in-order=One file at a time,first-last=First and last pieces first"], ["torrent-stalled-minutes", "Move a stalled torrent to the back after (min, 0 = never)", "number"], ["torrent-stalled-below", "Counts as stalled below", "text"], ["follow-torrent", "Start downloaded torrents automatically", "bool"], ["bt-max-peers", "Peers per torrent", "number"], ["seed-ratio", "Seed until this ratio", "text"], ["seed-time", "Seed for this long (min)", "text"], ["enable-dht", "Use DHT", "bool"], ["bt-max-open-files", "Open files at once", "number"]]
         },
         {
             "title": "App",

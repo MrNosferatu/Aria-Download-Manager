@@ -14,6 +14,7 @@ import (
 	"github.com/MrNosferatu/Aria-Download-Manager/internal/appstart"
 	"github.com/MrNosferatu/Aria-Download-Manager/internal/aria2"
 	"github.com/MrNosferatu/Aria-Download-Manager/internal/compositor"
+	"github.com/MrNosferatu/Aria-Download-Manager/internal/config"
 	"github.com/MrNosferatu/Aria-Download-Manager/internal/files"
 	"github.com/MrNosferatu/Aria-Download-Manager/internal/limits"
 	"github.com/MrNosferatu/Aria-Download-Manager/internal/modes"
@@ -760,6 +761,9 @@ func (a *App) routesMore(r *web.Router) {
 		for k, v := range a.QB.QueueOptionsMap() {
 			options[k] = v
 		}
+		for k, v := range torrentSettings(a.Cfg.View()) {
+			options[k] = v
+		}
 		return options, nil
 	})
 	r.POST("/api/global/options", a.setGlobalOptions)
@@ -1356,6 +1360,12 @@ func (a *App) setGlobalOptions(ctx context.Context, req *web.Request) (any, erro
 	slowWanted := pop(limits.SlowKey)
 	slowLimitRaw := pop(limits.SlowLimitKey)
 	autostart := pop(appstart.Key)
+	torrentApplied, err := a.setTorrentSettings(map[string]any{
+		config.PieceOrderKey: pop(config.PieceOrderKey), config.StalledKey: pop(config.StalledKey),
+		config.StalledBelowKey: pop(config.StalledBelowKey)})
+	if err != nil {
+		return nil, err
+	}
 	var slowLimit *string
 	if slowLimitRaw != nil {
 		l, err := limits.ValidSlowLimit(slowLimitRaw)
@@ -1431,6 +1441,9 @@ func (a *App) setGlobalOptions(ctx context.Context, req *web.Request) (any, erro
 	}
 	if len(options) == 0 {
 		applied := map[string]any{}
+		for k, v := range torrentApplied {
+			applied[k] = v
+		}
 		for k, v := range queueApplied {
 			applied[k] = v
 		}
@@ -1512,6 +1525,9 @@ func (a *App) setGlobalOptions(ctx context.Context, req *web.Request) (any, erro
 		applied[k] = v
 	}
 	for k, v := range slowApplied {
+		applied[k] = v
+	}
+	for k, v := range torrentApplied {
 		applied[k] = v
 	}
 	note := ""

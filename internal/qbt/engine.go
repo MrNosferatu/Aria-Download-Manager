@@ -877,10 +877,11 @@ func (e *Engine) addFields(options map[string]any, paused bool) [][2]string {
 	case pyx.Truthy(options["max-upload-limit"]):
 		add("upLimit", strconv.FormatInt(ParseSpeed(options["max-upload-limit"]), 10))
 	}
-	if limits.Truthy(get(options, Sequential, "")) {
+	seq, firstLast := PieceOrderFlags(options, e.cfg.View().Torrent.PieceOrder)
+	if seq {
 		add("sequentialDownload", "true")
 	}
-	if limits.Truthy(get(options, FirstLast, "")) {
+	if firstLast {
 		add("firstLastPiecePrio", "true")
 	}
 	if paused || limits.Truthy(get(options, "pause", "")) {

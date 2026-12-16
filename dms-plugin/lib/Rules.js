@@ -11,6 +11,7 @@ var ACTION_WORDS = {
     "restart": "remove and add again",
     "set_option": "change its options",
     "stop": "pause and leave paused",
+    "move_to_back": "move it to the back of the queue",
     "log_only": "only log it",
     "extract": "extract it",
     "run": "run a command"
@@ -94,9 +95,9 @@ function summary(rule) {
 }
 
 // The editor's "Do" choices, in this order (board 2).
-var ACTION_VALUES = ["pause_resume", "force_pause_resume", "restart", "set_option", "stop", "log_only"]
+var ACTION_VALUES = ["pause_resume", "force_pause_resume", "restart", "set_option", "stop", "move_to_back", "log_only"]
 var ACTION_LABELS = ["Pause, then resume", "Force pause, then resume", "Remove and add again",
-                     "Change its options", "Pause and leave paused", "Only log it"]
+                     "Change its options", "Pause and leave paused", "Move to the back of the queue", "Only log it"]
 // …and a finish rule's.
 var FINISH_VALUES = ["extract", "run", "log_only"]
 var FINISH_LABELS = ["Extract it", "Run a command", "Only log it"]
@@ -255,6 +256,23 @@ var TEMPLATES = [
         }
     },
     {
+        "icon": "low_priority",
+        "title": "Rotate stalled torrents",
+        "rule": {
+            "name": "Stalled to back",
+            "enabled": true,
+            "description": "Let a waiting torrent have the slot of one that gets no data",
+            "when": {
+                "statuses": ["active"],
+                "torrent_only": true,
+                "speed_below": 1024,
+                "for_seconds": 600
+            },
+            "action": "move_to_back",
+            "cooldown_seconds": 60
+        }
+    },
+    {
         "icon": "folder_zip",
         "title": "Extract archives when done",
         "rule": {
@@ -298,6 +316,7 @@ var ACTION_DONE = {
     "restart": "removed and added again",
     "set_option": "options changed",
     "stop": "paused",
+    "move_to_back": "moved to the back of the queue",
     "log_only": "logged",
     "extract": "extracted",
     "run": "command run"

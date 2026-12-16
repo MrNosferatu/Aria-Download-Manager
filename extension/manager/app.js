@@ -127,7 +127,10 @@ const UNITS = {
 };
 const DEFAULT_UNIT = 2;
 
+// qBittorrent's piece order for new torrents (internal/config: torrent.piece_order).
+const PIECE_ORDER = 'select:together=All files at once,in-order=One file at a time,first-last=First and last pieces first';
 const UNIT_OPTIONS = {
+  'torrent-stalled-below': 'speed',
   'max-overall-download-limit': 'speed',
   'slow-mode-limit': 'speed',
   'max-download-limit': 'speed',
@@ -1497,6 +1500,7 @@ function setAddMode(mode) {
 
 function openAdd() {
   $('#add-download-only').checked = Boolean(S.state?.torrent?.downloadOnly);
+  $('#add-piece-order').value = '';
   S.addTarget = '';
   renderAddTarget();
   // Starts where downloads go: the manager's "Send downloads to".
@@ -1754,6 +1758,7 @@ function collectAddOptions() {
   if ($('#add-download-only').checked !== Boolean(S.state?.torrent?.downloadOnly)) {
     options['download-only'] = String($('#add-download-only').checked);
   }
+  put('torrent-piece-order', $('#add-piece-order').value);
   put('referer', $('#add-referer').value);
   put('user-agent', $('#add-ua').value);
   put('all-proxy', $('#add-proxy').value);
@@ -2047,6 +2052,8 @@ const SIMPLE_OPTIONS = [
   ['max-overall-upload-limit', 'Upload speed limit', 'text', 'Torrents only. Blank means no limit.'],
   ['slow-mode-limit', 'Slow mode speed', 'text', 'The cap Slow mode (in the header and the popup) puts on every download.'],
   ['download-only', 'Torrents: download only', 'bool', 'Never seed: at most 1 B/s up while downloading, and stop the moment it finishes.'],
+  ['torrent-piece-order', 'Torrents: piece order', PIECE_ORDER, 'qBittorrent only. One file at a time fetches the files in order; first and last pieces first lets a file be opened sooner. Each torrent can change it in its details.'],
+  ['torrent-stalled-minutes', 'Torrents: move a stalled one back after (min)', 'number', 'When another torrent waits, one below the stalled speed (Advanced → BitTorrent) this long goes to the back of the queue, even with Actions off. 0 = never.'],
   ['app-autostart', 'Start in the tray at login', 'bool', 'The manager, with its icon in the system tray; click it for the manager window. Needs Quickshell (GNOME: the AppIndicator extension). Not on DankMaterialShell, where the bar has it.'],
   ['continue', 'Resume files from other programs', 'bool', 'Your downloads always resume. On, a file already in the folder with the same name is taken for a partial copy and written over; off, the new one gets a numbered name.'],
 ];
@@ -2096,6 +2103,9 @@ const OPTION_GROUPS = [
     ['torrent-max-active-downloads', 'Torrents downloading at once', 'number', 'qBittorrent only; the rest wait queued. 0 = unlimited.'],
     ['torrent-max-active-seeding', 'Torrents seeding at once', 'number', 'qBittorrent only. 0 = unlimited.'],
     ['torrent-max-active', 'Torrents active in total', 'number', 'qBittorrent only: downloading and seeding together. 0 = unlimited.'],
+    ['torrent-piece-order', 'Piece order for new torrents', PIECE_ORDER, 'qBittorrent only. One file at a time fetches the files in order; first and last pieces first lets a file be opened or previewed sooner. Each torrent can change it in its details.'],
+    ['torrent-stalled-minutes', 'Move a stalled torrent to the back after (min)', 'number', 'When another torrent waits to download, one that has stayed below the speed underneath this long goes to the back of the queue and the waiting one starts. 0 = never.'],
+    ['torrent-stalled-below', 'Counts as stalled below', 'text', 'The speed a torrent must stay under to count as stalled.'],
     ['follow-torrent', 'Start downloaded torrents automatically', 'bool'],
     ['bt-max-peers', 'Peers per torrent', 'number'],
     ['seed-ratio', 'Seed until this ratio', 'text'],
@@ -2191,10 +2201,12 @@ function optionField(key, label, kind, value, desc) {
     control.append(note, box);
   } else if (kind && kind.startsWith('select:')) {
     const input = document.createElement('select');
-    const choices = kind.slice(7).split(',');
+    // 'select:a,b' or, with labels, 'select:a=First,b=Second'.
+    const pairs = kind.slice(7).split(',').map((c) => [c.split('=')[0], c.includes('=') ? c.slice(c.indexOf('=') + 1) : c]);
+    const choices = pairs.map((p) => p[0]);
     const unset = value == null || value === '' || !choices.includes(value);
     input.innerHTML = (unset ? '<option value="">Not set</option>' : '')
-      + choices.map((v) => `<option value="${v}">${v}</option>`).join('');
+      + pairs.map(([v, label]) => `<option value="${v}">${label}</option>`).join('');
     input.value = unset ? '' : value;
     input.addEventListener('change', mark);
     read = () => input.value;
@@ -3230,6 +3242,7 @@ const ACTION_LABEL = {
   restart: 'Remove and add again',
   set_option: 'Change its options',
   stop: 'Pause and leave paused',
+  move_to_back: 'Move to the back of the queue',
   log_only: 'Only log it',
   extract: 'Extract it',
   run: 'Run a command',
@@ -3257,6 +3270,7 @@ const ACTION_WORDS = {
   restart: 'remove it and add it again',
   set_option: 'change its options',
   stop: 'pause it and leave it paused',
+  move_to_back: 'move it to the back of the queue',
   log_only: 'only log it',
   extract: 'extract it',
   run: 'run a command',
@@ -3267,6 +3281,7 @@ const ACTION_DONE = {
   restart: 'removed and added again',
   set_option: 'options changed',
   stop: 'paused',
+  move_to_back: 'moved to the back of the queue',
   log_only: 'logged',
   extract: 'extracted',
   run: 'command run',
@@ -3275,7 +3290,7 @@ const RESUMES = new Set(['pause_resume', 'force_pause_resume']);
 
 // The editor's choices (board 2), worded as the DankBar's (dms-plugin/lib/Rules.js).
 const RULE_STATUSES = [['active', 'Active'], ['waiting', 'Queued'], ['paused', 'Paused']];
-const RULE_ACTIONS = ['pause_resume', 'force_pause_resume', 'restart', 'set_option', 'stop', 'log_only'];
+const RULE_ACTIONS = ['pause_resume', 'force_pause_resume', 'restart', 'set_option', 'stop', 'move_to_back', 'log_only'];
 // An action that fires when a download finishes (the manager's internal/finishing).
 const FINISH_ACTIONS = ['extract', 'run', 'log_only'];
 const isFinishRule = (rule) => rule?.when?.event === 'finished';
@@ -3392,6 +3407,10 @@ const RULE_TEMPLATES = [
     name: 'Dead torrent', enabled: true, description: 'Start a torrent over when it stops getting data',
     when: { statuses: ['active'], torrent_only: true, speed_below: 1024, for_seconds: 120, min_progress: 5 },
     action: 'restart', cooldown_seconds: 600, max_triggers: 3 } },
+  { icon: 'down', title: 'Rotate stalled torrents', rule: {
+    name: 'Stalled to back', enabled: true, description: 'Let a waiting torrent have the slot of one that gets no data',
+    when: { statuses: ['active'], torrent_only: true, speed_below: 1024, for_seconds: 600 },
+    action: 'move_to_back', cooldown_seconds: 60 } },
   { icon: 'zip', title: 'Extract archives when done', rule: {
     name: 'Extract archives', enabled: true, description: 'Extract archives as soon as they finish downloading',
     when: { event: 'finished', kinds: ['archive'] }, action: 'extract', delete_archive: false } },

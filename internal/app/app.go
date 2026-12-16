@@ -97,8 +97,15 @@ func New(cfg *config.Config) *App {
 	a.Finisher = finishing.New(a.Event)
 	a.Rules.Finisher = a.Finisher
 	a.Rules.CategoryOf = a.Sorting.CategoryOf
+	a.Rules.QBMove = func(ctx context.Context, gid string) error {
+		_, err := a.QB.Move(ctx, gid, 0, "POS_END")
+		return err
+	}
 	a.AfterAll = afterall.New(cfg, a.Store, a.Finisher, a.Event)
 	a.RPC.SetPrepareAdd(func(options map[string]any, uris []string, torrent string) map[string]any {
+		for _, k := range qbt.QBOnlyOptions {
+			delete(options, k)
+		}
 		prepared := a.Sorting.Apply(a.DownloadOnly.Prepare(options), uris, torrent)
 		if torrent != "" {
 			return prepared

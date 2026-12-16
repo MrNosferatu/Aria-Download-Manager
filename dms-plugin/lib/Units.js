@@ -18,6 +18,7 @@ var DEFAULT_UNIT = 2
 var OPTIONS = {
     "max-overall-download-limit": "speed",
     "slow-mode-limit": "speed",
+    "torrent-stalled-below": "speed",
     "max-download-limit": "speed",
     "max-overall-upload-limit": "speed",
     "max-upload-limit": "speed",

@@ -17,7 +17,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"math"
 	"mime/multipart"
 	"net/http"
 	"net/http/cookiejar"
@@ -31,7 +30,9 @@ import (
 	"sync"
 	"time"
 
+	"github.com/MrNosferatu/Aria-Download-Manager/internal/config"
 	"github.com/MrNosferatu/Aria-Download-Manager/internal/history"
+	"github.com/MrNosferatu/Aria-Download-Manager/internal/limits"
 	"github.com/MrNosferatu/Aria-Download-Manager/internal/pyx"
 )
 
@@ -47,6 +48,28 @@ const (
 	Sequential = "sequential-download"
 	FirstLast  = "first-last-piece-first"
 )
+
+// PieceOrderFlags: sequential and first-and-last for a new torrent. The add
+// form's piece order (torrent-piece-order) or its two switches win over the
+// Settings default.
+func PieceOrderFlags(options map[string]any, def string) (seq, firstLast bool) {
+	order := def
+	if v := pyx.Str(options[config.PieceOrderKey]); options[config.PieceOrderKey] != nil && v != "" {
+		order = v
+	}
+	seq, firstLast = order == config.PieceInOrder, order == config.PieceFirstLast
+	if v, has := options[Sequential]; has && v != nil {
+		seq = limits.Truthy(v)
+	}
+	if v, has := options[FirstLast]; has && v != nil {
+		firstLast = limits.Truthy(v)
+	}
+	return seq, firstLast
+}
+
+// QBOnlyOptions are add options only qBittorrent reads; aria2c would refuse
+// them.
+var QBOnlyOptions = []string{Sequential, FirstLast, config.PieceOrderKey}
 
 // LevelToQB maps the UIs' four levels to qBittorrent's numbers.
 var LevelToQB = map[int64]int64{0: 0, 1: 1, 2: 6, 3: 7}
@@ -283,39 +306,7 @@ func TorrentHash(data []byte) (string, error) {
 func LooksLikeTorrent(data []byte) bool { _, err := TorrentHash(data); return err == nil }
 
 // ParseSpeed: aria2-style speed ("500K", "2M") to bytes per second.
-func ParseSpeed(v any) int64 {
-	text := "0"
-	if pyx.Truthy(v) {
-		text = pyx.Str(v)
-	}
-	text = strings.ToUpper(strings.TrimSpace(text))
-	text = strings.TrimRight(text, "B")
-	text = strings.TrimRight(text, "/S")
-	if text == "" {
-		return 0
-	}
-	scale := 1.0
-	switch text[len(text)-1] {
-	case 'K':
-		scale = 1024
-	case 'M':
-		scale = 1024 * 1024
-	case 'G':
-		scale = 1024 * 1024 * 1024
-	}
-	if scale != 1 {
-		text = text[:len(text)-1]
-	}
-	f, err := strconv.ParseFloat(strings.TrimSpace(text), 64)
-	if err != nil || math.IsNaN(f) {
-		return 0
-	}
-	n := int64(f * scale)
-	if n < 0 {
-		return 0
-	}
-	return n
-}
+func ParseSpeed(v any) int64 { return config.ParseSpeed(v) }
 
 // Bucketize piece states (0 missing, 1 downloading, 2 done) to 0-100 per bucket.
 func Bucketize(states []any, buckets int) []int64 {

@@ -526,6 +526,14 @@
       <label class="field" data-level="advanced"><span>Extra headers <small>one per line, <code>Name: value</code></small></span>
         <textarea id="add-headers" rows="2" placeholder="Authorization: Bearer …"></textarea></label>
 
+      <label class="field" data-level="advanced"><span>Torrent piece order <small>qBittorrent</small></span>
+        <select id="add-piece-order">
+          <option value="">As in Settings</option>
+          <option value="together">All files at once</option>
+          <option value="in-order">One file at a time</option>
+          <option value="first-last">First and last pieces first</option>
+        </select></label>
+
       <div class="checkrow">
         <label class="setting"><span class="text"><span class="label">Start paused</span></span>
           <span class="switch"><input type="checkbox" id="add-paused"><span class="track"><span class="knob"></span></span></span></label>

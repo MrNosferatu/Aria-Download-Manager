@@ -470,11 +470,12 @@ func (p *Poller) tick(ctx context.Context, dt float64) {
 	if snap == nil {
 		return
 	}
-	// Rules act through aria2's RPC, so they judge aria2's rows only. A
-	// paused session has every download at 0 B/s on purpose.
+	// Rules act through aria2's RPC, so they judge aria2's rows only, but
+	// for moving a torrent back in qBittorrent's queue (the engine sorts
+	// that out). A paused session has every download at 0 B/s on purpose.
 	if p.rules != nil {
 		if !p.sessionPaused() {
-			p.rules.Evaluate(ctx, snap.Aria2Only(), dt)
+			p.rules.Evaluate(ctx, snap, dt)
 		}
 		snap.Rules = p.rules.PublicState()
 	}

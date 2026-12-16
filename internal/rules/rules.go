@@ -25,7 +25,7 @@ import (
 )
 
 // Actions a rule can take.
-var Actions = []string{"pause_resume", "force_pause_resume", "restart", "set_option", "stop", "log_only", "extract", "run"}
+var Actions = []string{"pause_resume", "force_pause_resume", "restart", "set_option", "stop", MoveToBack, "log_only", "extract", "run"}
 
 // FinishActions: what a rule for finished downloads can do.
 var FinishActions = []string{"extract", "run", "log_only"}
@@ -40,6 +40,7 @@ var ActionPhrases = map[string]string{
 	"restart":            "restarted",
 	"set_option":         "changed options on",
 	"stop":               "paused",
+	MoveToBack:           "moved to the back of the queue",
 	"log_only":           "noted",
 	"extract":            "extracted",
 	"run":                "ran its command for",
@@ -110,6 +111,8 @@ type Engine struct {
 	parseMu   sync.Mutex
 	parsed    []*Rule
 	parsedFor *config.View
+	builtin   *Rule
+	builtinOf *config.View
 
 	mu         sync.Mutex
 	tracked    map[string]*tracker
@@ -123,6 +126,9 @@ type Engine struct {
 	CategoryOf func(name string) string
 	// Sleep is time.Sleep (tests shorten it).
 	Sleep func(d time.Duration)
+	// QBMove puts a qBittorrent torrent at the bottom of its queue (set by
+	// the app).
+	QBMove func(ctx context.Context, gid string) error
 }
 
 // New makes an engine.
@@ -151,6 +157,17 @@ func (e *Engine) ActiveRules() []*Rule {
 		e.parsedFor = view
 	}
 	return e.parsed
+}
+
+// stalled is Settings' stalled-torrent rule, or nil while it is off.
+func (e *Engine) stalled() *Rule {
+	view := e.cfg.View()
+	e.parseMu.Lock()
+	defer e.parseMu.Unlock()
+	if e.builtinOf != view {
+		e.builtin, e.builtinOf = stalledRule(view), view
+	}
+	return e.builtin
 }
 
 func pyRepr(v any) string {
@@ -387,10 +404,20 @@ func (e *Engine) Evaluate(ctx context.Context, snapshot *state.Snapshot, dt floa
 	if e.Enabled() {
 		rules = e.ActiveRules()
 	}
+	// Settings' own rule runs whether or not automatic actions are on.
+	if r := e.stalled(); r != nil {
+		rules = append(append([]*Rule{}, rules...), r)
+	}
 	rows := snapshot.Downloads
+	aria := []*state.Row{}
+	for _, r := range rows {
+		if r.Engine == state.EngineAria2 {
+			aria = append(aria, r)
+		}
+	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	e.checkFinished(ctx, rows, rules)
+	e.checkFinished(ctx, aria, rules)
 	live := []*Rule{}
 	for _, r := range rules {
 		if !r.Finish {
@@ -419,6 +446,10 @@ func (e *Engine) Evaluate(ctx context.Context, snapshot *state.Snapshot, dt floa
 			t.activeSince = 0
 		}
 		for _, rule := range live {
+			// Every other action goes through aria2's RPC.
+			if rule.Action != MoveToBack && dl.Engine != state.EngineAria2 {
+				continue
+			}
 			st := t.state(rule.Name)
 			if st.acting {
 				continue
@@ -438,6 +469,11 @@ func (e *Engine) Evaluate(ctx context.Context, snapshot *state.Snapshot, dt floa
 				st.elapsed += dt
 			}
 			if st.elapsed+1e-6 < when.ForSeconds {
+				continue
+			}
+			// Nothing waits for its slot: keep the time, so it goes back the
+			// moment something does.
+			if rule.Action == MoveToBack && (!dl.Downloading() || !othersWaiting(dl, rows)) {
 				continue
 			}
 			st.elapsed = 0
@@ -551,6 +587,8 @@ func (e *Engine) dispatch(ctx context.Context, rule *Rule, action string, dl jud
 		return strings.Join(parts, ", "), nil
 	case "restart":
 		return e.restart(ctx, gid)
+	case MoveToBack:
+		return e.moveToBack(ctx, dl)
 	case "extract", "run":
 		if e.Finisher == nil {
 			return "", errors.New("finish actions are not available")

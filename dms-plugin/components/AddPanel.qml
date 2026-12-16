@@ -27,6 +27,9 @@ Column {
     property string formDir: ""
     //: The VPN for these links: "auto" (by site), "on" or "off".
     property string vpnChoice: "auto"
+    //: qBittorrent's piece order for this torrent; "" = as in Settings.
+    property string pieceOrder: ""
+    readonly property var pieceOrders: ["", "together", "in-order", "first-last"]
     //: The links as checked: {url, mirrors, name, size, contentType,
     //: resumable, state: "ok" | "page" | "fail", error, suggested}.
     property var entries: []
@@ -254,6 +257,8 @@ Column {
         put("max-download-limit", limitField.value)
         if (service && downloadOnly !== service.downloadOnly)
             options["download-only"] = downloadOnly ? "true" : "false"
+        if (pieceOrder)
+            options["torrent-piece-order"] = pieceOrder
         put("referer", refererField.text)
         put("user-agent", uaField.text)
         put("all-proxy", proxyField.text)
@@ -278,6 +283,7 @@ Column {
                                       + (proxyField.filled ? 1 : 0) + (headersField.text.trim() ? 1 : 0)
     readonly property int setCheck: (checksumField.filled ? 1 : 0) + (positionField.filled ? 1 : 0)
     readonly property int setTorrent: (torrentField.filled ? 1 : 0) + (service && downloadOnly !== service.downloadOnly ? 1 : 0)
+                                      + (pieceOrder ? 1 : 0)
 
     property var openGroups: ({
             "file": true
@@ -1230,6 +1236,33 @@ Column {
                     label: "Download only, never seed"
                     checked: panel.downloadOnly
                     onToggled: value => panel.downloadOnly = value
+                }
+
+                //: qBittorrent only; aria2c fetches every file at once.
+                Item {
+                    width: parent.width
+                    height: pieceSelect.height
+
+                    StyledText {
+                        anchors.left: parent.left
+                        anchors.right: pieceSelect.left
+                        anchors.rightMargin: 8
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: "Piece order (qBittorrent)"
+                        font.pixelSize: Theme.fontSizeMedium
+                        color: Theme.surfaceText
+                        elide: Text.ElideRight
+                    }
+
+                    FormSelect {
+                        id: pieceSelect
+
+                        anchors.right: parent.right
+                        width: 220
+                        labels: ["As in Settings", "All files at once", "One file at a time", "First and last pieces first"]
+                        currentIndex: Math.max(0, panel.pieceOrders.indexOf(panel.pieceOrder))
+                        onPicked: index => panel.pieceOrder = panel.pieceOrders[index]
+                    }
                 }
             }
         }

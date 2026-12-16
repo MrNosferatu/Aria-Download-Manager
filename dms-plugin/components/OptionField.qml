@@ -69,10 +69,21 @@ Item {
     //: "speed" or "size" for an option measured in bytes; they get a number and
     //: a unit instead of a text box of bytes.
     readonly property string unitKind: Units.kindFor(optionKey)
+    //: "select:a,b" or, with labels, "select:a=First,b=Second".
     readonly property var choices: {
         if (kind.indexOf("select:") === 0)
-            return kind.substring(7).split(",")
+            return kind.substring(7).split(",").map(c => c.split("=")[0])
         return []
+    }
+    readonly property var choiceLabels: {
+        if (kind.indexOf("select:") === 0)
+            return kind.substring(7).split(",").map(c => c.indexOf("=") >= 0 ? c.substring(c.indexOf("=") + 1) : c)
+        return []
+    }
+
+    function choiceLabel(v) {
+        const i = choices.indexOf(v)
+        return i >= 0 ? choiceLabels[i] : v
     }
 
     signal edited(string key, string newValue)
@@ -290,7 +301,7 @@ Item {
 
                 StyledText {
                     anchors.verticalCenter: parent.verticalCenter
-                    text: field.value === "" ? "Not set" : field.value
+                    text: field.value === "" ? "Not set" : field.choiceLabel(field.value)
                     font.pixelSize: Theme.fontSizeSmall
                     color: field.value === "" ? Theme.surfaceVariantText : Theme.surfaceText
                 }
@@ -316,11 +327,14 @@ Item {
                 id: choiceMenu
 
                 alignEnd: true
-                menuWidth: 160
-                entries: ["Not set"].concat(field.choices).map(c => ({
-                                                                         "text": c,
-                                                                         "checked": (c === "Not set" ? "" : c) === field.value
-                                                                     }))
+                menuWidth: 220
+                entries: [{
+                        "text": "Not set",
+                        "checked": field.value === ""
+                    }].concat(field.choices.map((c, i) => ({
+                                                              "text": field.choiceLabels[i],
+                                                              "checked": c === field.value
+                                                          })))
                 onTriggered: index => field.value = index === 0 ? "" : field.choices[index - 1]
             }
         }

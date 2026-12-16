@@ -80,6 +80,17 @@ type TorrentView struct {
 	// Queue is the queue limits by key (max_active...); a missing,
 	// empty or invalid one reads 0.
 	Queue map[string]int64
+	// PieceOrder is piece_order: how qBittorrent fetches a new torrent's
+	// pieces, one of PieceOrders ("together" when unset or unknown).
+	PieceOrder string
+	// StalledMinutes is stalled_to_back.minutes: how long a torrent may
+	// download below StalledBelow before it goes to the back of the queue;
+	// 0 = never.
+	StalledMinutes float64
+	// StalledBelow is stalled_to_back.below in bytes per second (1 KiB/s
+	// when unset); StalledBelowText as written.
+	StalledBelow     int64
+	StalledBelowText string
 }
 
 // RemoteView is remote.* (the phone link).
@@ -253,7 +264,18 @@ func buildView(data map[string]any) *View {
 		DownloadLimit: text(or("slow_mode.download_limit", nil))}
 
 	v.Torrent = TorrentView{DownloadOnly: boolean("torrent.download_only", false),
-		Engine: str("torrent.engine", "auto"), Queue: map[string]int64{}}
+		Engine: str("torrent.engine", "auto"), Queue: map[string]int64{},
+		PieceOrder: str("torrent.piece_order", PieceTogether), StalledMinutes: float("torrent.stalled_to_back.minutes", 0),
+		StalledBelowText: str("torrent.stalled_to_back.below", "1K")}
+	if !contains(PieceOrders, v.Torrent.PieceOrder) {
+		v.Torrent.PieceOrder = PieceTogether
+	}
+	if v.Torrent.StalledMinutes < 0 {
+		v.Torrent.StalledMinutes = 0
+	}
+	if v.Torrent.StalledBelow = ParseSpeed(v.Torrent.StalledBelowText); v.Torrent.StalledBelow <= 0 {
+		v.Torrent.StalledBelow, v.Torrent.StalledBelowText = 1024, "1K"
+	}
 	if t, ok := or("torrent", nil).(map[string]any); ok {
 		for _, name := range TorrentQueueKeys {
 			if x, has := t[name]; has {
