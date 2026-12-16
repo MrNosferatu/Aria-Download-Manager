@@ -410,8 +410,8 @@ func (e *Engine) checkFinished(ctx context.Context, rows []*state.Row, rules []m
 }
 
 // Evaluate judges one snapshot.
-func (e *Engine) Evaluate(ctx context.Context, snapshot map[string]any, dt float64) {
-	now := pyx.FloatOr(snapshot["ts"], 0)
+func (e *Engine) Evaluate(ctx context.Context, snapshot *state.Snapshot, dt float64) {
+	now := snapshot.TS
 	if now == 0 {
 		now = state.Now()
 	}
@@ -419,7 +419,7 @@ func (e *Engine) Evaluate(ctx context.Context, snapshot map[string]any, dt float
 	if e.Enabled() {
 		rules = e.ActiveRules()
 	}
-	rows := state.Rows(snapshot)
+	rows := snapshot.Downloads
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.checkFinished(ctx, rows, rules)

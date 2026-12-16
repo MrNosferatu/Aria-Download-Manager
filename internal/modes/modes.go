@@ -229,12 +229,12 @@ func (d *DownloadOnly) PublicState() map[string]any {
 }
 
 // Observe stops any torrent that is seeding while the setting is on.
-func (d *DownloadOnly) Observe(snapshot map[string]any) {
+func (d *DownloadOnly) Observe(snapshot *state.Snapshot) {
 	enabled := d.Enabled()
 	live := map[string]bool{}
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	for _, row := range state.Rows(snapshot) {
+	for _, row := range snapshot.Downloads {
 		gid := row.GID
 		live[gid] = true
 		if !(enabled && row.Seeder && row.Is(state.StatusActive)) {

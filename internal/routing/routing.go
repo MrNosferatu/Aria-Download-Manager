@@ -371,10 +371,10 @@ func (r *Router) WantsPausedMetadata(options map[string]any, uris []string) bool
 }
 
 // Observe places torrents whose metadata just arrived.
-func (r *Router) Observe(snapshot map[string]any) {
+func (r *Router) Observe(snapshot *state.Snapshot) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	for _, row := range state.Rows(snapshot) {
+	for _, row := range snapshot.Downloads {
 		parent := ""
 		if row.Following != nil {
 			parent = *row.Following

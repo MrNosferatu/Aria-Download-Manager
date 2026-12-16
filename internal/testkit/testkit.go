@@ -238,8 +238,13 @@ func (m *Manager) Stop() {
 	m.App.Stop()
 }
 
-// Snapshot is the manager's current state.
-func (m *Manager) Snapshot() map[string]any { return m.App.Store.Snapshot() }
+// Snapshot is the manager's current state, as a client sees it: through
+// JSON, integers as int64.
+func (m *Manager) Snapshot() map[string]any {
+	raw, _ := json.Marshal(m.App.Store.Snapshot())
+	v, _ := pyx.Loads(raw)
+	return pyx.M(v)
+}
 
 // Row is one download's row in the current state, or nil.
 func (m *Manager) Row(gid string) map[string]any {

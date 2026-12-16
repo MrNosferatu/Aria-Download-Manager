@@ -15,18 +15,18 @@ func check(t *testing.T, name string, ok bool, detail ...any) {
 	}
 }
 
-func rows(r ...map[string]any) map[string]any {
+func rows(r ...map[string]any) *state.Snapshot {
 	out := []*state.Row{}
 	for _, m := range r {
 		out = append(out, state.FromMap(m))
 	}
-	return map[string]any{"downloads": out}
+	return &state.Snapshot{Downloads: out}
 }
 
 // sent is the rows as the API sends them.
-func sent(s map[string]any) []map[string]any {
+func sent(s *state.Snapshot) []map[string]any {
 	var out []map[string]any
-	for _, r := range state.Rows(s) {
+	for _, r := range s.Downloads {
 		out = append(out, r.Map())
 	}
 	return out

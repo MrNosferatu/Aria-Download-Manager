@@ -141,7 +141,7 @@ func New(cfg *config.Config) *App {
 	a.Timeline = timeline.New(filepath.Join(filepath.Dir(a.History.Path()), "timeline.json"))
 	a.Poller.AddObserver(a.Timeline.Observe)
 	a.Poller.AddObserver(a.History.Observe)
-	a.Poller.AddObserver(func(map[string]any) { a.enrichHistorySoon() })
+	a.Poller.AddObserver(func(*state.Snapshot) { a.enrichHistorySoon() })
 	maxPar := cfg.GetOr("media.max_parallel", int64(2))
 	if !pyx.Truthy(maxPar) {
 		maxPar = int64(2)
@@ -152,7 +152,7 @@ func New(cfg *config.Config) *App {
 	a.Poller.AddExtra("finishing", func() (any, error) { return a.Finisher.PublicState(), nil })
 	a.Poller.AddExtra("afterAll", extra(a.AfterAll.Status))
 	a.Poller.AddObserver(a.AfterAll.Observe)
-	a.Poller.AddObserver(func(snap map[string]any) { a.Vpn.Observe(snap, a.RPC) })
+	a.Poller.AddObserver(func(snap *state.Snapshot) { a.Vpn.Observe(snap, a.RPC) })
 
 	a.IPC = ipc.New(a.Router, a.Store, ipc.SocketPathFor(cfg))
 	a.Router.MapError = a.mapError
@@ -161,8 +161,8 @@ func New(cfg *config.Config) *App {
 }
 
 // aria2View: an observer that acts through aria2's RPC sees aria2's rows only.
-func aria2View(fn func(map[string]any)) func(map[string]any) {
-	return func(snap map[string]any) { fn(state.Aria2Only(snap)) }
+func aria2View(fn func(*state.Snapshot)) func(*state.Snapshot) {
+	return func(snap *state.Snapshot) { fn(snap.Aria2Only()) }
 }
 
 // keepExisting: with continue on, a file already at the path that aria2 did
@@ -204,9 +204,9 @@ func expandUser(p string) string {
 
 // forgetMetadata drops a magnet's finished metadata husk once the real
 // torrent exists.
-func (a *App) forgetMetadata(snapshot map[string]any) {
+func (a *App) forgetMetadata(snapshot *state.Snapshot) {
 	live := map[string]bool{}
-	for _, row := range state.Rows(snapshot) {
+	for _, row := range snapshot.Downloads {
 		gid := row.GID
 		live[gid] = true
 		if !(row.IsMetadata && row.Is(state.StatusComplete)) || len(row.FollowedBy) == 0 {
@@ -240,9 +240,9 @@ func (a *App) forgetMetadata(snapshot map[string]any) {
 
 // catchPages stops a download whose server sent a web page instead of the
 // file, and deletes the page.
-func (a *App) catchPages(snapshot map[string]any) {
+func (a *App) catchPages(snapshot *state.Snapshot) {
 	live := map[string]bool{}
-	for _, row := range state.Rows(snapshot) {
+	for _, row := range snapshot.Downloads {
 		gid := row.GID
 		live[gid] = true
 		a.mu.Lock()
@@ -312,9 +312,9 @@ func (a *App) Start(ctx context.Context) error {
 		a.Event("error", "aria2c unavailable: "+err.Error(), nil)
 	}
 	// Say whether aria2c came up now, not after the first poll.
-	snap := pyx.CopyShallow(a.Store.Snapshot())
-	snap["ts"] = state.Now()
-	snap["aria2"] = a.Supervisor.Status()
+	snap := a.Store.Snapshot().Copy()
+	snap.TS = state.Now()
+	snap.Aria2 = a.Supervisor.Status()
 	a.Store.SetSnapshot(snap)
 	// A managed aria2c got the caps on its command line; an adopted one is told.
 	if a.DownloadOnly.Enabled() {

@@ -195,25 +195,6 @@ outer:
 	}
 }
 
-// Rows is snapshot["downloads"].
-func Rows(snapshot map[string]any) []*Row {
-	rows, _ := snapshot["downloads"].([]*Row)
-	return rows
-}
-
-// Aria2Only is the snapshot as aria2 alone sees it: no other engine's rows.
-func Aria2Only(snapshot map[string]any) map[string]any {
-	out := pyx.CopyShallow(snapshot)
-	rows := []*Row{}
-	for _, r := range Rows(snapshot) {
-		if r.Engine == EngineAria2 {
-			rows = append(rows, r)
-		}
-	}
-	out["downloads"] = rows
-	return out
-}
-
 // Message is one stream frame.
 type Message struct {
 	Type string
@@ -224,7 +205,7 @@ type Message struct {
 // subscribers.
 type Store struct {
 	mu        sync.RWMutex
-	snapshot  map[string]any
+	snapshot  *Snapshot
 	events    []map[string]any // newest first
 	maxEvents int
 	nextID    int64
@@ -241,10 +222,7 @@ func NewStore(maxEvents int) *Store {
 		maxEvents = 500
 	}
 	return &Store{
-		snapshot: map[string]any{
-			"ts": 0.0, "downloads": []*Row{}, "global": map[string]any{},
-			"counts": map[string]any{}, "aria2": map[string]any{}, "rules": map[string]any{},
-		},
+		snapshot:  NewSnapshot(),
 		maxEvents: maxEvents,
 		subs:      map[chan Message]struct{}{},
 	}
@@ -328,14 +306,14 @@ func (s *Store) EventList(limit int) []map[string]any {
 }
 
 // Snapshot is the latest snapshot. Treat it as read-only.
-func (s *Store) Snapshot() map[string]any {
+func (s *Store) Snapshot() *Snapshot {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	return s.snapshot
 }
 
 // SetSnapshot replaces the snapshot and publishes it.
-func (s *Store) SetSnapshot(snap map[string]any) {
+func (s *Store) SetSnapshot(snap *Snapshot) {
 	s.mu.Lock()
 	s.snapshot = snap
 	s.mu.Unlock()
@@ -344,7 +322,7 @@ func (s *Store) SetSnapshot(snap map[string]any) {
 
 // Rules is what the poller needs from the rule engine.
 type Rules interface {
-	Evaluate(ctx context.Context, snapshot map[string]any, dt float64)
+	Evaluate(ctx context.Context, snapshot *Snapshot, dt float64)
 	PublicState() map[string]any
 }
 
@@ -385,7 +363,7 @@ type Poller struct {
 
 	mu            sync.Mutex
 	extras        []Extra
-	observers     []func(map[string]any)
+	observers     []func(*Snapshot)
 	sources       []Source
 	remoteSources []func() []*Row
 	session       Session
@@ -419,7 +397,7 @@ func (p *Poller) AddExtra(name string, fn func() (any, error)) {
 }
 
 // AddObserver is handed each finished snapshot.
-func (p *Poller) AddObserver(fn func(map[string]any)) {
+func (p *Poller) AddObserver(fn func(*Snapshot)) {
 	p.mu.Lock()
 	p.observers = append(p.observers, fn)
 	p.mu.Unlock()
@@ -483,12 +461,12 @@ func (p *Poller) CurrentInterval() float64 {
 	return p.Interval
 }
 
-func (p *Poller) isIdle(snap map[string]any) bool {
+func (p *Poller) isIdle(snap *Snapshot) bool {
 	if p.store.HasSubscribers() {
 		return false
 	}
-	c := pyx.M(snap["counts"])
-	return toInt(c["active"])+toInt(c["waiting"])+toInt(c["paused"]) == 0
+	c := snap.Counts
+	return c == nil || c.Active+c.Waiting+c.Paused == 0
 }
 
 func (p *Poller) sessionPaused() bool {
@@ -538,20 +516,20 @@ func (p *Poller) tick(ctx context.Context, dt float64) {
 	// paused session has every download at 0 B/s on purpose.
 	if p.rules != nil {
 		if !p.sessionPaused() {
-			p.rules.Evaluate(ctx, Aria2Only(snap), dt)
+			p.rules.Evaluate(ctx, snap.Aria2Only(), dt)
 		}
-		snap["rules"] = p.rules.PublicState()
+		snap.Rules = p.rules.PublicState()
 	}
 	p.mu.Lock()
 	extras := append([]Extra{}, p.extras...)
-	observers := append([]func(map[string]any){}, p.observers...)
+	observers := append([]func(*Snapshot){}, p.observers...)
 	p.mu.Unlock()
 	for _, e := range extras {
 		v, err := safeExtra(e.Fn)
 		if err != nil {
-			snap[e.Name] = map[string]any{"error": err.Error()}
+			snap.SetExtra(e.Name, map[string]any{"error": err.Error()})
 		} else {
-			snap[e.Name] = v
+			snap.SetExtra(e.Name, v)
 		}
 	}
 	for _, obs := range observers {
@@ -575,7 +553,7 @@ func safeExtra(fn func() (any, error)) (v any, err error) {
 	return fn()
 }
 
-func safeObserve(fn func(map[string]any), snap map[string]any) (err error) {
+func safeObserve(fn func(*Snapshot), snap *Snapshot) (err error) {
 	defer func() {
 		if r := recover(); r != nil {
 			err = &panicErr{r}
@@ -596,9 +574,9 @@ func (p *Poller) failed(msg string) {
 	}
 	// The downloads cannot be refreshed, but whether aria2c is up (and why
 	// not) can.
-	stale := pyx.CopyShallow(p.store.Snapshot())
-	stale["ts"] = Now()
-	stale["aria2"] = p.supervisor.Status()
+	stale := p.store.Snapshot().Copy()
+	stale.TS = Now()
+	stale.Aria2 = p.supervisor.Status()
 	p.store.SetSnapshot(stale)
 }
 
@@ -634,7 +612,7 @@ func statusKeys() []any {
 }
 
 // PollOnce builds one snapshot.
-func (p *Poller) PollOnce(ctx context.Context) (map[string]any, error) {
+func (p *Poller) PollOnce(ctx context.Context) (*Snapshot, error) {
 	keys := statusKeys()
 	results, err := p.rpc.Multicall(ctx, []aria2.MC{
 		{Method: "aria2.tellActive", Params: []any{keys}},
@@ -762,30 +740,30 @@ func (p *Poller) PollOnce(ctx context.Context) (map[string]any, error) {
 			othersStopped++
 		}
 	}
-	counts := map[string]any{
-		"active":   rowsIn("active"),
-		"seeding":  seeding,
-		"waiting":  rowsIn("waiting"),
-		"paused":   rowsIn("paused"),
-		"stopped":  len(stopped) + othersStopped,
-		"error":    rowsIn("error"),
-		"complete": rowsIn("complete"),
-		"total":    len(downloads),
-	}
-	return map[string]any{
-		"ts":        Now(),
-		"downloads": downloads,
-		"global": map[string]any{
-			"downloadSpeed":   downTotal,
-			"uploadSpeed":     toInt(stat["uploadSpeed"]) + extraUp,
-			"numActive":       toInt(stat["numActive"]),
-			"numWaiting":      toInt(stat["numWaiting"]),
-			"numStopped":      toInt(stat["numStopped"]),
-			"numStoppedTotal": toInt(stat["numStoppedTotal"]),
+	return &Snapshot{
+		TS:        Now(),
+		Downloads: downloads,
+		Global: &Global{
+			DownloadSpeed:   downTotal,
+			UploadSpeed:     toInt(stat["uploadSpeed"]) + extraUp,
+			NumActive:       toInt(stat["numActive"]),
+			NumWaiting:      toInt(stat["numWaiting"]),
+			NumStopped:      toInt(stat["numStopped"]),
+			NumStoppedTotal: toInt(stat["numStoppedTotal"]),
 		},
-		"counts": counts,
-		"aria2":  p.supervisor.Status(),
-		"rules":  map[string]any{},
+		Counts: &Counts{
+			Active:   rowsIn("active"),
+			Seeding:  seeding,
+			Waiting:  rowsIn("waiting"),
+			Paused:   rowsIn("paused"),
+			Stopped:  len(stopped) + othersStopped,
+			Error:    rowsIn("error"),
+			Complete: rowsIn("complete"),
+			Total:    len(downloads),
+		},
+		Aria2:  p.supervisor.Status(),
+		Rules:  map[string]any{},
+		Extras: map[string]any{},
 	}, nil
 }
 

@@ -254,13 +254,13 @@ func get(m map[string]any, k string, def any) any {
 
 // Observe records any download that has reached a final state, keyed by path
 // (or gid) so re-downloading the same file updates one row.
-func (h *History) Observe(snapshot map[string]any) {
+func (h *History) Observe(snapshot *state.Snapshot) {
 	if !h.Enabled() {
 		return
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	for _, d := range state.Rows(snapshot) {
+	for _, d := range snapshot.Downloads {
 		if d.IsMetadata || d.Engine == state.EngineRemote {
 			continue
 		}

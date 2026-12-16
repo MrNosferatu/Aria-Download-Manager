@@ -75,7 +75,7 @@ func TestFinishRules(t *testing.T) {
 	e.Sleep = time.Sleep
 	ctx := context.Background()
 	tick := func(ts int, rows ...*state.Row) {
-		e.Evaluate(ctx, map[string]any{"ts": float64(ts), "downloads": rows}, 1)
+		e.Evaluate(ctx, &state.Snapshot{TS: float64(ts), Downloads: rows}, 1)
 		time.Sleep(50 * time.Millisecond)
 	}
 	tick(1, frow("a", "old.zip", "complete"), frow("b", "new.zip", "active"), frow("c", "disk.iso", "active"), frow("d", "next.zip", "waiting"))

@@ -1424,7 +1424,7 @@ func (e *Engine) deviceState(dev *Device) map[string]any {
 	}
 	return map[string]any{"id": dev.ID, "name": orStr(dev.Name, dev.ID), "paired": dev.Paired, "link": link,
 		"online": link == LAN || link == RELAY, "lan": dev.Lan, "relay": dev.Relay, "lastSeen": dev.LastSeen,
-		"pairedAt": dev.PairedAt, "agent": dev.Agent, "jobs": int64(len(dev.Jobs.keys) + len(dev.Pending.keys)),
+		"pairedAt": dev.PairedAt, "agent": pyx.CopyShallow(dev.Agent), "jobs": int64(len(dev.Jobs.keys) + len(dev.Pending.keys)),
 		"error": errS}
 }
 

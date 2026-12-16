@@ -372,10 +372,10 @@ func (v *Vpn) Learn(rpc OptionGetter, gids []string) {
 }
 
 // Observe a snapshot: forget gone downloads, learn new ones.
-func (v *Vpn) Observe(snapshot map[string]any, rpc OptionGetter) {
+func (v *Vpn) Observe(snapshot *state.Snapshot, rpc OptionGetter) {
 	live := map[string]bool{}
 	var order []string
-	for _, d := range state.Rows(snapshot) {
+	for _, d := range snapshot.Downloads {
 		if g := d.GID; g != "" && !live[g] {
 			live[g] = true
 			order = append(order, g)

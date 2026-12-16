@@ -1,8 +1,6 @@
 package state
 
 import (
-	"encoding/json"
-
 	"github.com/MrNosferatu/Aria-Download-Manager/internal/pyx"
 )
 
@@ -210,7 +208,7 @@ func (r *Row) Map() map[string]any {
 }
 
 // MarshalJSON sends Map.
-func (r *Row) MarshalJSON() ([]byte, error) { return json.Marshal(r.Map()) }
+func (r *Row) MarshalJSON() ([]byte, error) { return marshal(r.Map()) }
 
 // FromMap reads a row back from its API form (Map, or JSON decoded); keys it
 // lacks stay unset. For tests and fixtures.

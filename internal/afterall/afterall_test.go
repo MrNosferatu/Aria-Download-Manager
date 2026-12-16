@@ -21,7 +21,7 @@ func row(gid, name, status string, seeder bool) *state.Row {
 	return &state.Row{GID: gid, Name: name, Status: status, Seeder: seeder, Engine: state.EngineAria2}
 }
 
-func snap(rows ...*state.Row) map[string]any { return map[string]any{"downloads": rows} }
+func snap(rows ...*state.Row) *state.Snapshot { return &state.Snapshot{Downloads: rows} }
 
 func TestAfterAll(t *testing.T) {
 	check := func(name string, ok bool, detail ...any) {

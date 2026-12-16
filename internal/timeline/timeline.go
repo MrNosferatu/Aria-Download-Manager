@@ -89,12 +89,12 @@ func same(a, b any) bool {
 }
 
 // Observe stamps addedAt / finishedAt onto every row, recording new ones.
-func (t *Timeline) Observe(snapshot map[string]any) {
+func (t *Timeline) Observe(snapshot *state.Snapshot) {
 	now := state.Now()
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	changed := false
-	for _, row := range state.Rows(snapshot) {
+	for _, row := range snapshot.Downloads {
 		gid := row.GID
 		if gid == "" {
 			continue

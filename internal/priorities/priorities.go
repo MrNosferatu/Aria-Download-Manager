@@ -366,10 +366,10 @@ func equalInts(a, b []int64) bool {
 }
 
 // Observe each (aria2-only) snapshot.
-func (p *FilePriorities) Observe(snapshot map[string]any) {
+func (p *FilePriorities) Observe(snapshot *state.Snapshot) {
 	now := state.Now()
 	live := map[string]*state.Row{}
-	for _, row := range state.Rows(snapshot) {
+	for _, row := range snapshot.Downloads {
 		live[row.GID] = row
 	}
 	p.mu.Lock()

@@ -30,7 +30,7 @@ func newHistory(t *testing.T, dir string) *History {
 	return New(cfg)
 }
 
-func snap(rows ...any) map[string]any {
+func snap(rows ...any) *state.Snapshot {
 	out := []*state.Row{}
 	for _, r := range rows {
 		if m, ok := r.(map[string]any); ok {
@@ -38,7 +38,7 @@ func snap(rows ...any) map[string]any {
 		}
 		out = append(out, r.(*state.Row))
 	}
-	return map[string]any{"downloads": out}
+	return &state.Snapshot{Downloads: out}
 }
 
 func TestHistory(t *testing.T) {

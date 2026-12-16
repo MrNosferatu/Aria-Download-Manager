@@ -1,7 +1,9 @@
 package state
 
 import (
+	"bytes"
 	"encoding/json"
+	"strings"
 	"testing"
 )
 
@@ -15,8 +17,8 @@ func check(t *testing.T, name string, ok bool, detail ...any) {
 func TestIdleBackoff(t *testing.T) {
 	store := NewStore(10)
 	p := NewPoller(nil, store, nil, nil, 1.0, 5.0)
-	counts := func(a, w, pa int64) map[string]any {
-		return map[string]any{"counts": map[string]any{"active": a, "waiting": w, "paused": pa}}
+	counts := func(a, w, pa int) *Snapshot {
+		return &Snapshot{Counts: &Counts{Active: a, Waiting: w, Paused: pa}}
 	}
 	check(t, "a live download keeps the fast tick", !p.isIdle(counts(1, 0, 0)))
 	check(t, "a queued download keeps the fast tick", !p.isIdle(counts(0, 2, 0)))
@@ -104,4 +106,23 @@ func TestMetadataRows(t *testing.T) {
 		"files":      []any{map[string]any{"path": "/dl/Some.Release.mkv", "uris": []any{}}},
 	})
 	check(t, "the torrent itself is not", real.IsMetadata == false)
+}
+
+func TestSnapshotJSON(t *testing.T) {
+	raw, _ := json.Marshal(NewSnapshot())
+	check(t, "the first snapshot is the empty sections",
+		string(raw) == `{"aria2":{},"counts":{},"downloads":[],"global":{},"rules":{},"ts":0}`, string(raw))
+	s := NewSnapshot()
+	s.SetExtra("vpn", map[string]any{"on": true})
+	s.Downloads = []*Row{{GID: "g", Engine: EngineAria2, Status: StatusActive, Name: "a&b<c>"}}
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	_ = enc.Encode(s)
+	out := buf.String()
+	check(t, "extras sit at the top level", strings.Contains(out, `"vpn":{"on":true}`), out)
+	check(t, "the stream's encoder decides HTML escaping", strings.Contains(out, `"name":"a&b<c>"`), out)
+	c := s.Copy()
+	c.SetExtra("vpn", nil)
+	check(t, "a copy has its own sections", s.Extra("vpn") != nil)
 }

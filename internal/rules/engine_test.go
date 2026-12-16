@@ -145,7 +145,7 @@ func TestMetadataNotTracked(t *testing.T) {
 		"bittorrent": map[string]any{"info": map[string]any{"name": "Some.Release.mkv"}},
 		"files":      []any{map[string]any{"path": "/dl/Some.Release.mkv", "uris": []any{}}},
 	})
-	e.Evaluate(context.Background(), map[string]any{"downloads": []*state.Row{meta, real}}, 1)
+	e.Evaluate(context.Background(), &state.Snapshot{Downloads: []*state.Row{meta, real}}, 1)
 	keys := []string{}
 	for k := range e.tracked {
 		keys = append(keys, k)

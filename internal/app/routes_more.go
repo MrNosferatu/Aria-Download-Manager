@@ -1188,7 +1188,7 @@ func (a *App) routesMore(r *web.Router) {
 			return nil, err
 		}
 		var row *state.Row
-		for _, d := range state.Rows(a.Store.Snapshot()) {
+		for _, d := range a.Store.Snapshot().Downloads {
 			if d.GID == gid {
 				row = d
 				break

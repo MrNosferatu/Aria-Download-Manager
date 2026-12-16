@@ -30,8 +30,8 @@ func verb(action string) string {
 }
 
 // Downloading: something is still to finish, running (not just sharing) or queued.
-func Downloading(snapshot map[string]any) bool {
-	for _, dl := range state.Rows(snapshot) {
+func Downloading(snapshot *state.Snapshot) bool {
+	for _, dl := range snapshot.Downloads {
 		if dl.Engine == state.EngineRemote {
 			continue
 		}
@@ -118,12 +118,12 @@ func (a *AfterAll) Set(action string) error {
 	return nil
 }
 
-func (a *AfterAll) busy(snapshot map[string]any) bool {
+func (a *AfterAll) busy(snapshot *state.Snapshot) bool {
 	return Downloading(snapshot) || (a.finisher != nil && a.finisher.Busy())
 }
 
 // Observe each snapshot.
-func (a *AfterAll) Observe(snapshot map[string]any) {
+func (a *AfterAll) Observe(snapshot *state.Snapshot) {
 	level, msg := a.observe(snapshot)
 	if msg != "" {
 		a.onEvent(level, msg, nil)
@@ -131,7 +131,7 @@ func (a *AfterAll) Observe(snapshot map[string]any) {
 }
 
 // observe does the work under the lock; the event to log goes out after.
-func (a *AfterAll) observe(snapshot map[string]any) (string, string) {
+func (a *AfterAll) observe(snapshot *state.Snapshot) (string, string) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.action == "" {
