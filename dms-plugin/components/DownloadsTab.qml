@@ -527,20 +527,21 @@ Item {
             onTextChanged: tab.search = text
         }
 
-        //: The order, said in one word; the menu holds the choices and the
-        //: direction.
+        //: What it sorts by, in a word, with an arrow for which way (down:
+        //: newest, largest, Z first); the menu holds the choices and the
+        //: direction. The manager page's Sort reads the same.
         PillButton {
             id: sortPill
 
             readonly property var shortLabels: ({
                     "queue": "Queue",
-                    "added": tab.sortDesc ? "Newest" : "Oldest",
-                    "finished": tab.sortDesc ? "Newest" : "Oldest",
-                    "name": tab.sortDesc ? "Z–A" : "A–Z",
+                    "added": "Added",
+                    "finished": "Completed",
+                    "name": "Name",
                     "size": "Size",
                     "progress": "Progress",
-                    "down": "↓ Speed",
-                    "up": "↑ Speed",
+                    "down": "Down speed",
+                    "up": "Up speed",
                     "eta": "Time left"
                 })
 
@@ -550,7 +551,7 @@ Item {
             anchors.verticalCenter: parent.verticalCenter
             size: 40
             kind: "surface"
-            icon: "sort"
+            icon: tab.sortDesc ? "arrow_downward" : "arrow_upward"
             text: shortLabels[tab.sortField] || "Queue"
             onClicked: sortMenu.toggle()
 
