@@ -371,6 +371,85 @@ func TestRemote(t *testing.T) {
 	c.Check("the log says so", m.Logged("[free the phone] deleted from the phone: act.bin"))
 	call("POST", "/api/rules", map[string]any{"enabled": false, "rules": []any{}})
 
+	// ---- pulling what is not on this computer
+	pull := func() map[string]any {
+		st, b := call("POST", "/api/remote/pull", nil)
+		c.Check("pull answers", st == 200, b)
+		return b
+	}
+	idle := func() bool {
+		for _, d := range testkit.L(m.Snapshot()["downloads"]) {
+			if testkit.Truthy(testkit.M(testkit.M(d)["remote"])["copying"]) {
+				return false
+			}
+		}
+		return true
+	}
+	pull()
+	c.Check("the first pull settles", wait(10, func() bool { time.Sleep(300 * time.Millisecond); return idle() }))
+	body = pull()
+	c.Check("with everything here, nothing is pulled", i64(body["pulling"]) == 0 && i64(body["here"]) > 3, body)
+
+	keep := filepath.Join(tmp, "copies", "keep.bin")
+	_ = os.Remove(keep)
+	_ = os.Remove(filepath.Join(top, "s1/e2.mkv"))
+	e1 := filepath.Join(top, "s1/e1.mkv")
+	before, _ := os.Stat(e1)
+	body = pull()
+	c.Check("a deleted file and a torrent missing one are pulled", i64(body["pulling"]) == 2, body)
+	c.Check("the file is back", wait(10, func() bool { return here("keep.bin") }))
+	c.Check("the missing one goes back in its folder", wait(10, func() bool {
+		got, _ := os.ReadFile(filepath.Join(top, "s1/e2.mkv"))
+		return string(got) == strings.Repeat("two", 5000)
+	}))
+	after, err := os.Stat(e1)
+	c.Check("and the one there is not copied again", err == nil && os.SameFile(before, after) && before.ModTime().Equal(after.ModTime()))
+
+	hand := strings.Repeat("h", 300_000) // the size of small.bin
+	hg, _ := phoneCopy("hand.bin")
+	_ = os.WriteFile(filepath.Join(tmp, "copies", "hand.bin"), []byte(hand), 0o644)
+	body = pull()
+	c.Check("one brought over by other means counts as here", i64(body["pulling"]) == 0 &&
+		wait(5, func() bool { return testkit.Truthy(rem(hg)["copied"]) }), body)
+
+	// No folder of its own set: where the same download would go here.
+	call("POST", "/api/remote/settings", map[string]any{"copy_dir": ""})
+	st, body = call("POST", "/api/routing", map[string]any{"enabled": true})
+	c.Check("sorting is on", st == 200, body)
+	_ = os.RemoveAll(top)
+	_ = os.Remove(keep)
+	pull()
+	sorted := filepath.Join(tmp, "downloads", "Video", "Show", "s1")
+	c.Check("a pulled video goes to the Video folder, as a normal download", wait(10, func() bool {
+		a, _ := os.ReadFile(filepath.Join(sorted, "e1.mkv"))
+		b, _ := os.ReadFile(filepath.Join(sorted, "e2.mkv"))
+		return string(a) == strings.Repeat("one", 5000) && string(b) == strings.Repeat("two", 5000)
+	}), row(tgid))
+	c.Check("and a plain file to the download folder", wait(10, func() bool {
+		got, _ := os.ReadFile(filepath.Join(tmp, "downloads", "keep.bin"))
+		return string(got) == string(files["small.bin"])
+	}))
+
+	// The link drops mid-copy: it goes on when the phone is back.
+	_ = os.Remove(filepath.Join(tmp, "downloads", "keep.bin"))
+	agent.Do(func() { agent.DropGets = 1 })
+	pull()
+	c.Check("a copy that gets nothing is waiting", wait(5, func() bool { return testkit.Truthy(rem(kg)["copying"]) }))
+	agent.StopLAN()
+	c.Check("the phone leaves the network", wait(10, func() bool { return device()["link"] != "lan" }))
+	st, _ = call("POST", "/api/remote/pull", nil)
+	c.Check("pulling is refused then", st == 409)
+	agent.Do(func() { agent.Port = testkit.FreePort() })
+	if err := agent.StartLAN(); err != nil {
+		t.Fatal(err)
+	}
+	agent.Hello()
+	c.Check("back, the copy finishes by itself", wait(20, func() bool {
+		got, _ := os.ReadFile(filepath.Join(tmp, "downloads", "keep.bin"))
+		return string(got) == string(files["small.bin"]) && !testkit.Truthy(rem(kg)["copying"])
+	}), row(kg))
+	call("POST", "/api/routing", map[string]any{"enabled": false})
+
 	// ---- pairing from a QR code the computer shows
 	saved := remote.LanAddresses
 	remote.LanAddresses = func() []string { return []string{"127.0.0.1"} } // the test's only network

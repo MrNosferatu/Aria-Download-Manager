@@ -173,7 +173,7 @@ Everything is editable in the UI; it is stored in `config.yaml` (created from
 | `remote.send_to` | `""` | send every download to this phone (its id, or `phone`); blank: this computer |
 | `remote.auto_copy` | `true` | copy finished phone downloads back here (same network only) |
 | `remote.delete_after_copy` | `false` | delete a phone download, files and all, once it is copied here and checked; for only some of them, use a *Copied from phone* action |
-| `remote.copy_dir` | download folder | where they are copied to |
+| `remote.copy_dir` | `""` | where they are copied to; blank: where a normal download goes, sorted by type if that is on |
 
 `bin/aria-download-manager --print-config` shows the effective config.
 

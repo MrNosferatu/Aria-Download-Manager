@@ -121,6 +121,12 @@ func New(cfg *config.Config) *App {
 	a.Poller.AddSource(a.QB.Poll)
 	remote.AppVersion = Version
 	a.Remote = remote.NewEngine(cfg, config.StateDir(), a.Event, a.Poller.Poke)
+	a.Remote.FolderFor = func(name string) string {
+		if !a.Sorting.Enabled() {
+			return a.Sorting.BaseDir()
+		}
+		return a.Sorting.FolderFor(a.Sorting.CategoryOf(name), "")
+	}
 	a.Rules.PhoneDelete = a.Remote.DeleteCopied
 	a.Remote.OnCopied = func(dl *state.Row) { a.Rules.Copied(context.Background(), dl) }
 	a.Poller.AddRemoteSource(a.Remote.Rows)

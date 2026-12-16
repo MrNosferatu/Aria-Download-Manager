@@ -229,6 +229,7 @@ type copyJob struct {
 	sha     hash.Hash
 	fh      *os.File
 	started float64
+	heard   float64 // when the phone last sent some of it
 	file    *string
 	rest    []planItem
 	done    int
@@ -249,6 +250,9 @@ type Engine struct {
 	// OnCopied hears of every download copied back whole and checked (set by
 	// the app before Start).
 	OnCopied func(dl *state.Row)
+	// FolderFor is the folder a normal download of this file name goes to (set
+	// by the app; nil: the download folder).
+	FolderFor func(name string) string
 
 	mu        sync.Mutex
 	Me        *Identity
@@ -592,6 +596,7 @@ func (e *Engine) onUp(dev *Device, via string) {
 	}
 	e.send(dev, "sync.request", map[string]any{"since_rev": int64(0)}, true, false)
 	if via == LAN {
+		e.resumeCopies(dev, false)
 		e.autoCopy(dev)
 	}
 }
@@ -1093,53 +1098,220 @@ func (e *Engine) Copy(gid string) (map[string]any, error) {
 	return map[string]any{"ok": true, "copying": true}, nil
 }
 
-func (e *Engine) startCopy(dev *Device, jobID string, quiet bool) {
-	job, _ := dev.Jobs.get(jobID)
-	folder := e.CopyDir()
-	if err := os.MkdirAll(folder, 0o755); err != nil {
-		e.event("error", fmt.Sprintf("Copying from %s: %v", dev.Name, err))
-		return
+// resumeCopies asks again for what was being copied when the phone went out of
+// reach, from where each file had got to. stale: only those that got nothing
+// for a while.
+func (e *Engine) resumeCopies(dev *Device, stale bool) {
+	for id, c := range e.copies {
+		if _, ok := dev.Jobs.get(id); !ok || stale && now()-c.heard < copyStale {
+			continue
+		}
+		c.heard = now()
+		if !dev.Link.SendLan(e.fileGet(dev, c)) {
+			e.dropCopy(id)
+		}
 	}
+}
+
+// copyStale: a copy that got nothing for this many seconds is asked for again
+// by Pull.
+const copyStale = 30
+
+// Pull checks every finished download this computer sent to a phone (devID, or
+// every phone in reach) and copies what is not on this computer: the whole
+// download, or only the files missing from its folder.
+func (e *Engine) Pull(devID string) (map[string]any, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	reached := false
+	var pulling, here, busy int64
+	for _, id := range e.devOrder {
+		dev := e.devices[id]
+		if !dev.Paired || devID != "" && id != devID || linkState(dev) != LAN {
+			continue
+		}
+		reached = true
+		e.resumeCopies(dev, true)
+		for _, jobID := range append([]string{}, dev.Jobs.keys...) {
+			job, _ := dev.Jobs.get(jobID)
+			if job["status"] != "done" || job["added_by"] != e.Me.ID || dev.Removing[jobID] {
+				continue
+			}
+			if _, copying := e.copies[jobID]; copying {
+				busy++
+				continue
+			}
+			plan, some := e.missing(dev, jobID, job)
+			switch {
+			case some && len(plan) == 0:
+				here++
+				continue
+			case some:
+				// The rest was only looked at, not compared: the phone keeps its copy.
+				e.beginCopy(dev, jobID, plan, true, true)
+			default:
+				e.startCopy(dev, jobID, true)
+			}
+			if _, copying := e.copies[jobID]; copying {
+				pulling++
+			}
+		}
+	}
+	if !reached {
+		return nil, rerr(409, "no phone on this network: copying works on the same network only")
+	}
+	e.event("info", fmt.Sprintf("Checked the phone's downloads: %d already here, %d being copied, %d to pull", here, busy, pulling))
+	go e.Poke()
+	return map[string]any{"ok": true, "pulling": pulling, "here": here, "copying": busy}, nil
+}
+
+// missing looks for a finished phone download on this computer. some is false
+// when nothing of it is here; else plan is what its folder lacks.
+func (e *Engine) missing(dev *Device, jobID string, job map[string]any) (plan []planItem, some bool) {
+	type want struct {
+		path  string
+		parts []string
+		size  int64
+	}
+	var files []want
+	for _, f := range jobFiles(job) {
+		p := pyx.Str(f["path"])
+		if parts := pathParts(p); safeParts(parts) {
+			files = append(files, want{p, parts, intOf(f["size"])})
+		}
+	}
+	single := len(files) == 0
+	if single {
+		name := jobName(jobID, job)
+		files = []want{{name, []string{name}, intOf(orAny(job["total"], job["size"]))}}
+	}
+	foldered := true // all inside the one folder a torrent is
+	for _, f := range files {
+		foldered = foldered && len(f.parts) > 1 && f.parts[0] == files[0].parts[0]
+	}
+	// Where a copy went is known; a file of the same name elsewhere is it only
+	// with the same size.
+	type place struct {
+		at    func(want) string
+		known bool
+	}
+	var places []place
+	if cp := dev.Copied[jobID]; cp != "" && exists(cp) {
+		places = append(places, place{func(f want) string {
+			switch {
+			case foldered:
+				return filepath.Join(append([]string{cp}, f.parts[1:]...)...)
+			case len(files) == 1:
+				return cp
+			}
+			return filepath.Join(append([]string{filepath.Dir(cp)}, f.parts...)...)
+		}, true})
+	}
+	for _, folder := range []string{e.copyFolder(jobID, job), e.CopyDir()} {
+		places = append(places, place{func(f want) string { return filepath.Join(append([]string{folder}, f.parts...)...) }, false})
+	}
+	for _, pl := range places {
+		plan = nil
+		found, differs := 0, false
+		for _, f := range files {
+			st, err := os.Stat(pl.at(f))
+			switch {
+			case err != nil:
+				plan = append(plan, planItem{f.path, pl.at(f)})
+			case pl.known || st.Mode().IsRegular() && st.Size() == f.size && f.size > 0:
+				found++
+			default:
+				differs = true
+			}
+		}
+		if pl.known || found > 0 && !differs {
+			first := pl.at(files[0])
+			if !single {
+				first = torrentTop(first, files[0].path)
+			}
+			dev.Copied[jobID] = first
+			e.dirty()
+			return plan, true
+		}
+	}
+	return nil, false
+}
+
+func jobName(jobID string, job map[string]any) string {
 	nameSrc := jobID
 	if pyx.Truthy(job["name"]) {
 		nameSrc = pyx.Str(job["name"])
 	}
 	name := path.Base(nameSrc)
-	if strings.HasSuffix(nameSrc, "/") || name == "." || name == "/" {
-		name = ""
+	if strings.HasSuffix(nameSrc, "/") || name == "." || name == ".." || name == "/" {
+		return jobID
 	}
-	if name == "" {
-		name = jobID
-	}
+	return name
+}
+
+// jobFiles are a torrent's files, as the phone lists them.
+func jobFiles(job map[string]any) []map[string]any {
 	var files []map[string]any
 	for _, f := range pyx.L(job["files"]) {
 		if fm, ok := f.(map[string]any); ok && pyx.Truthy(fm["path"]) {
 			files = append(files, fm)
 		}
 	}
-	var c *copyJob
-	if len(files) > 0 {
-		plan := torrentPlan(folder, files)
+	return files
+}
+
+// copyFolder is where a download's copy goes: copy_dir when set, else where
+// the same download would go on this computer (its biggest file decides).
+func (e *Engine) copyFolder(jobID string, job map[string]any) string {
+	if e.FolderFor == nil || e.cfg.View().Remote.CopyDir != "" {
+		return e.CopyDir()
+	}
+	name, biggest := jobName(jobID, job), int64(-1)
+	for _, f := range jobFiles(job) {
+		if size := intOf(f["size"]); size > biggest {
+			name, biggest = pyx.Str(f["path"]), size
+		}
+	}
+	return filepath.Clean(expandUser(e.FolderFor(name)))
+}
+
+func (e *Engine) startCopy(dev *Device, jobID string, quiet bool) {
+	job, _ := dev.Jobs.get(jobID)
+	folder := e.copyFolder(jobID, job)
+	name := jobName(jobID, job)
+	plan, short := []planItem{{"", ""}}, false
+	if files := jobFiles(job); len(files) > 0 {
+		plan = torrentPlan(folder, files)
 		if len(plan) == 0 {
 			e.event("error", fmt.Sprintf("Copying %s from %s: nothing to copy", name, dev.Name))
 			return
 		}
-		first := plan[0].file
-		c = &copyJob{jobID: jobID, final: plan[0].dest, part: plan[0].dest + ".part", file: &first, rest: plan[1:],
-			short: len(plan) < len(pyx.L(job["files"]))}
+		short = len(plan) < len(pyx.L(job["files"]))
 	} else {
-		final := freeName(filepath.Join(folder, name))
-		c = &copyJob{jobID: jobID, final: final, part: final + ".part"}
+		plan[0].dest = freeName(filepath.Join(folder, name))
 	}
-	c.sha = sha256.New()
-	c.started = now()
-	_ = os.MkdirAll(filepath.Dir(c.final), 0o755)
-	fh, err := os.Create(c.part)
+	e.beginCopy(dev, jobID, plan, short, quiet)
+}
+
+// beginCopy asks for the plan's files one after another (a file "" is the
+// whole of a download that is not a torrent).
+func (e *Engine) beginCopy(dev *Device, jobID string, plan []planItem, short, quiet bool) {
+	job, _ := dev.Jobs.get(jobID)
+	name := jobName(jobID, job)
+	c := &copyJob{jobID: jobID, final: plan[0].dest, part: plan[0].dest + ".part", rest: plan[1:], short: short,
+		sha: sha256.New(), started: now(), heard: now()}
+	if len(jobFiles(job)) > 0 {
+		first := plan[0].file
+		c.file = &first
+	}
+	err := os.MkdirAll(filepath.Dir(c.final), 0o755)
+	if err == nil {
+		c.fh, err = os.Create(c.part)
+	}
 	if err != nil {
 		e.event("error", fmt.Sprintf("Copying %s from %s: %v", name, dev.Name, err))
 		return
 	}
-	c.fh = fh
 	e.copies[jobID] = c
 	if !quiet {
 		e.event("info", fmt.Sprintf("Copying %s from %s", name, dev.Name))
@@ -1170,6 +1342,7 @@ func (e *Engine) onChunk(dev *Device, body map[string]any) {
 	if c == nil || !sameFile(c, body["file"]) {
 		return
 	}
+	c.heard = now()
 	off := pyx.IntOr(orNil(body["offset"], int64(-1)), -1)
 	if off != c.offset {
 		dev.Link.SendLan(e.fileGet(dev, c))
@@ -1551,19 +1724,23 @@ func pathParts(p string) []string {
 	return parts
 }
 
+// safeParts: a path that stays inside the folder it is put in.
+func safeParts(parts []string) bool {
+	for _, s := range parts {
+		if s == "." || s == ".." {
+			return false
+		}
+	}
+	return len(parts) > 0
+}
+
 func torrentPlan(folder string, files []map[string]any) []planItem {
 	var plan []planItem
 	tops := map[string]string{}
 	for _, f := range files {
 		p := pyx.Str(f["path"])
 		parts := pathParts(p)
-		bad := len(parts) == 0
-		for _, s := range parts {
-			if s == "." || s == ".." {
-				bad = true
-			}
-		}
-		if bad {
+		if !safeParts(parts) {
 			continue
 		}
 		if len(parts) == 1 {

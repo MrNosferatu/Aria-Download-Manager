@@ -345,7 +345,7 @@ rules:
 # Downloads on a paired Android phone (Settings → Phone). folder: where on the
 # phone, relative to its download folder (blank: its default). auto_copy: on
 # the same network, copy what this computer sent back here when it is done,
-# into copy_dir (blank: the download folder). delete_after_copy: once copied here
+# into copy_dir (blank: where a normal download goes, by type if sorting is on). delete_after_copy: once copied here
 # and checked, delete it and its files from the phone. send_to: where every download
 # goes unless the dialog chooses ("" this computer, a paired phone's id, or
 # "phone" for the only one) — captured, dialog or not, added here or in the widget.

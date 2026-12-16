@@ -2039,6 +2039,18 @@ function wirePhone() {
   const save = (body) => act('/api/remote/settings', { method: 'POST', body }, 'Saved').catch(() => {});
   $('#phone-autocopy').addEventListener('change', (e) => save({ auto_copy: e.target.checked }));
   $('#phone-deletecopied').addEventListener('change', (e) => save({ delete_after_copy: e.target.checked }));
+  $('#phone-pull').addEventListener('click', async (e) => {
+    const btn = e.currentTarget;
+    btn.disabled = true;
+    try {
+      const r = await act('/api/remote/pull', { method: 'POST', body: {} });
+      toast(r.pulling ? `Pulling ${r.pulling} download${r.pulling === 1 ? '' : 's'} from the phone · ${r.here} already here`
+        : r.copying ? `Still copying ${r.copying} · nothing else is missing`
+          : `Nothing is missing: ${r.here} already here`, 'ok');
+    } catch { /* the toast said why */ } finally {
+      btn.disabled = false;
+    }
+  });
   $('#phone-copydir').addEventListener('change', (e) => save({ copy_dir: e.target.value.trim() }));
   $('#phone-folder').addEventListener('change', (e) => save({ folder: e.target.value.trim() }));
   $('#phone-sendto').addEventListener('change', (e) => save({ send_to: e.target.value }));

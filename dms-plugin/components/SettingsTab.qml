@@ -208,6 +208,13 @@ Item {
         service.get("/api/remote/settings", (data, error) => { if (!error && data) tab.phoneSet = data })
     }
 
+    function pullWords(r) {
+        const n = r.pulling || 0
+        if (n)
+            return "Pulling " + n + " download" + (n === 1 ? "" : "s") + " from the phone · " + (r.here || 0) + " already here"
+        return r.copying ? "Still copying " + r.copying + " · nothing else is missing" : "Nothing is missing: " + (r.here || 0) + " already here"
+    }
+
     function savePhone(body) {
         service.post("/api/remote/settings", body, "Saved", data => { if (data) tab.phoneSet = data })
     }
@@ -1866,12 +1873,53 @@ Item {
                         }
                     }
 
+                    Item {
+                        width: parent.width
+                        height: 40
+
+                        Column {
+                            anchors.left: parent.left
+                            anchors.right: pullButton.left
+                            anchors.rightMargin: 8
+                            anchors.verticalCenter: parent.verticalCenter
+
+                            StyledText {
+                                text: "Pull what is missing here"
+                                font.pixelSize: Theme.fontSizeSmall + 1
+                                color: Theme.surfaceText
+                            }
+
+                            StyledText {
+                                width: parent.width
+                                wrapMode: Text.WordWrap
+                                text: "Checks every finished download this computer sent, and copies the files not here."
+                                font.pixelSize: Theme.fontSizeSmall - 1
+                                color: Theme.surfaceVariantText
+                            }
+                        }
+
+                        PillButton {
+                            id: pullButton
+
+                            anchors.right: parent.right
+                            anchors.verticalCenter: parent.verticalCenter
+                            size: 34
+                            kind: "outlined"
+                            icon: "download"
+                            text: "Check and pull"
+                            onClicked: service.post("/api/remote/pull", {}, "", data => {
+                                                        if (data)
+                                                            service.notice(tab.pullWords(data))
+                                                    })
+                        }
+                    }
+
                     Column {
                         width: parent.width
                         spacing: 4
 
                         StyledText {
-                            text: "Copy into · blank: the download folder"
+                            text: "Copy into · blank: where a normal download goes"
                             font.pixelSize: Theme.fontSizeSmall
                             color: Theme.surfaceVariantText
                         }

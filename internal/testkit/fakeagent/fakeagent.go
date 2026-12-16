@@ -90,7 +90,9 @@ type Agent struct {
 	Rev             int
 	Received        []Received
 	DeleteAfterCopy bool
-	Features        []string
+	// DropGets: this many file.get go unanswered (a link lost mid-copy).
+	DropGets int
+	Features []string
 	// Torrents: link -> its files, what a torrent link "downloads".
 	Torrents map[string][]File
 	// Delay after each 64 KiB written, to slow a download down.
@@ -604,6 +606,10 @@ func (a *Agent) handle(mid, kind string, body map[string]any) {
 			a.start(job)
 		}
 	case "file.get":
+		if a.DropGets > 0 {
+			a.DropGets--
+			return
+		}
 		go a.serveFile(mid, body)
 	case "file.done":
 		if job, ok := a.Jobs[str(body["job_id"])]; ok && body["ok"] == true && a.DeleteAfterCopy {

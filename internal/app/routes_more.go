@@ -513,6 +513,19 @@ func (a *App) routesMore(r *web.Router) {
 		a.Poller.Poke()
 		return ok(a.remoteSettingsView()), nil
 	})
+	r.POST("/api/remote/pull", func(ctx context.Context, req *web.Request) (any, error) {
+		b := web.ParseOptionalBody(req)
+		device := b.StrOr("device", "")
+		if err := b.Err(); err != nil {
+			return nil, err
+		}
+		res, err := a.Remote.Pull(device)
+		if err != nil {
+			return nil, err
+		}
+		a.Poller.Poke()
+		return res, nil
+	})
 	r.POST("/api/remote/pair", func(ctx context.Context, req *web.Request) (any, error) {
 		b := web.ParseBody(req)
 		link := b.Str("link")
