@@ -41,23 +41,20 @@ func basename(p string) string {
 }
 
 // DeriveName is a download's display name.
-func DeriveName(item map[string]any) string {
-	info := pyx.M(pyx.M(item["bittorrent"])["info"])
-	if pyx.Truthy(info["name"]) {
-		return pyx.Str(info["name"])
+func DeriveName(st *aria2.Status) string {
+	if st.TorrentName != "" {
+		return st.TorrentName
 	}
-	files := pyx.L(item["files"])
-	if len(files) > 0 {
-		f := pyx.M(files[0])
-		if path := pyx.S(f["path"]); path != "" {
+	if len(st.Files) > 0 {
+		f := st.Files[0]
+		if path := f.Path; path != "" {
 			if b := basename(strings.TrimRight(path, "/")); b != "" {
 				return b
 			}
 			return path
 		}
-		uris := pyx.L(f["uris"])
-		if len(uris) > 0 {
-			if uri := pyx.S(pyx.M(uris[0])["uri"]); uri != "" {
+		if len(f.URIs) > 0 {
+			if uri := f.URIs[0]; uri != "" {
 				if b := basename(strings.SplitN(uri, "?", 2)[0]); b != "" {
 					return b
 				}
@@ -65,28 +62,23 @@ func DeriveName(item map[string]any) string {
 			}
 		}
 	}
-	if ih := pyx.S(item["infoHash"]); ih != "" {
+	if ih := st.InfoHash; ih != "" {
 		if len(ih) > 16 {
 			ih = ih[:16]
 		}
 		return "[metadata] " + ih
 	}
-	return pyx.StrOr(item["gid"], "?")
+	if st.GID == "" {
+		return "?"
+	}
+	return st.GID
 }
 
 // IsMetadata: a magnet's metadata fetch, the throwaway download aria2 runs
 // first. Its path is just the name, never absolute.
-func IsMetadata(item map[string]any) bool {
-	files := pyx.L(item["files"])
-	path := ""
-	if len(files) > 0 && pyx.Truthy(pyx.M(files[0])["path"]) {
-		path = pyx.Str(pyx.M(files[0])["path"])
-	}
-	name := ""
-	if v := pyx.M(pyx.M(item["bittorrent"])["info"])["name"]; pyx.Truthy(v) {
-		name = pyx.Str(v)
-	}
-	if !strings.HasPrefix(name, MetadataPrefix) && !strings.HasPrefix(path, MetadataPrefix) {
+func IsMetadata(st *aria2.Status) bool {
+	path := st.Path()
+	if !strings.HasPrefix(st.TorrentName, MetadataPrefix) && !strings.HasPrefix(path, MetadataPrefix) {
 		return false
 	}
 	return !filepath.IsAbs(path)
@@ -105,27 +97,18 @@ func ShownSpeed(row *Row) int64 {
 	return speed
 }
 
-// optStr is an aria2 string field that may be missing.
-func optStr(v any) *string {
-	if v == nil {
-		return nil
-	}
-	s := pyx.Str(v)
-	return &s
-}
+// Normalize turns an aria2 status reply into a row.
+func Normalize(item map[string]any) *Row { return FromStatus(aria2.ParseStatus(item)) }
 
-// Normalize turns an aria2 status into a row.
-func Normalize(item map[string]any) *Row {
-	total := toInt(item["totalLength"])
-	done := toInt(item["completedLength"])
-	speed := toInt(item["downloadSpeed"])
-	files := pyx.L(item["files"])
+// FromStatus turns an aria2 status into a row.
+func FromStatus(st *aria2.Status) *Row {
+	total, done, speed := st.TotalLength, st.CompletedLength, st.DownloadSpeed
 	var eta *int64
 	if speed > 0 && total > done {
 		eta = Ptr(int64(pyx.RoundInt(float64(total-done) / float64(speed))))
 	}
-	metadata := IsMetadata(item)
-	name := DeriveName(item)
+	metadata := IsMetadata(st)
+	name := DeriveName(st)
 	if metadata {
 		// Shown as the torrent it is fetching, not aria2's internal name.
 		if len(name) > len(MetadataPrefix) {
@@ -138,60 +121,35 @@ func Normalize(item map[string]any) *Row {
 	if total != 0 {
 		progress = pyx.Round(float64(done)/float64(total)*100, 2)
 	}
-	path := ""
-	if len(files) > 0 && pyx.Truthy(pyx.M(files[0])["path"]) {
-		path = pyx.Str(pyx.M(files[0])["path"])
-	}
-	firstURI := ""
-outer:
-	for _, f := range files {
-		for _, u := range pyx.L(pyx.M(f)["uris"]) {
-			if uri := pyx.M(u)["uri"]; pyx.Truthy(uri) {
-				firstURI = pyx.Str(uri)
-				break outer
-			}
-		}
-	}
-	followedBy := []string{}
-	for _, g := range pyx.L(item["followedBy"]) {
-		followedBy = append(followedBy, pyx.Str(g))
-	}
-	status := "unknown"
-	if v := item["status"]; v != nil {
-		status = pyx.Str(v)
-	}
 	return &Row{
-		GID:           pyx.StrOr(item["gid"], ""),
+		GID:           st.GID,
 		Engine:        EngineAria2,
-		Status:        status,
+		Status:        st.Status,
 		Name:          name,
 		IsMetadata:    metadata,
 		Total:         total,
 		Completed:     done,
-		Uploaded:      toInt(item["uploadLength"]),
+		Uploaded:      st.UploadLength,
 		Progress:      progress,
 		DownloadSpeed: speed,
-		UploadSpeed:   toInt(item["uploadSpeed"]),
-		Connections:   toInt(item["connections"]),
-		NumSeeders:    toInt(item["numSeeders"]),
-		Seeder:        item["seeder"] == "true",
-		Dir:           pyx.StrOr(item["dir"], ""),
+		UploadSpeed:   st.UploadSpeed,
+		Connections:   st.Connections,
+		NumSeeders:    st.NumSeeders,
+		Seeder:        st.Seeder,
+		Dir:           st.Dir,
 		ETA:           eta,
-		NumFiles:      len(files),
-		Aria2: &Aria2Info{
-			VerifiedLength: toInt(item["verifiedLength"]),
-			VerifyPending:  item["verifyIntegrityPending"] == "true",
-		},
-		NumPieces:    toInt(item["numPieces"]),
-		PieceLength:  toInt(item["pieceLength"]),
-		IsTorrent:    pyx.Truthy(item["bittorrent"]),
-		InfoHash:     pyx.StrOr(item["infoHash"], ""),
-		ErrorCode:    optStr(item["errorCode"]),
-		ErrorMessage: optStr(item["errorMessage"]),
-		Following:    optStr(item["following"]),
-		FollowedBy:   followedBy,
-		Path:         path,
-		FirstURI:     firstURI,
+		NumFiles:      len(st.Files),
+		Aria2:         &Aria2Info{VerifiedLength: st.VerifiedLength, VerifyPending: st.VerifyPending},
+		NumPieces:     st.NumPieces,
+		PieceLength:   st.PieceLength,
+		IsTorrent:     st.Torrent,
+		InfoHash:      st.InfoHash,
+		ErrorCode:     st.ErrorCode,
+		ErrorMessage:  st.ErrorMessage,
+		Following:     st.Following,
+		FollowedBy:    st.FollowedBy,
+		Path:          st.Path(),
+		FirstURI:      st.FirstURI(),
 	}
 }
 
