@@ -139,6 +139,8 @@ func Defaults() map[string]any {
 			"connections": 8,
 			// Off: deleting on the phone is asked for, never assumed.
 			"delete_after_copy": false,
+			// Off: on, a file deleted here comes back while the phone has it.
+			"pull_missing": false,
 		},
 		"desktop": map[string]any{
 			"float_windows": true,

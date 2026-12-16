@@ -346,7 +346,9 @@ rules:
 # phone, relative to its download folder (blank: its default). auto_copy: on
 # the same network, copy what this computer sent back here when it is done,
 # into copy_dir (blank: where a normal download goes, by type if sorting is on). delete_after_copy: once copied here
-# and checked, delete it and its files from the phone. send_to: where every download
+# and checked, delete it and its files from the phone. pull_missing: look every
+# minute for finished ones, or files of them, not on this computer and copy them
+# (one deleted here comes back while the phone has it). send_to: where every download
 # goes unless the dialog chooses ("" this computer, a paired phone's id, or
 # "phone" for the only one) — captured, dialog or not, added here or in the widget.
 # Pairing with a QR code: while it is shown (5 minutes at most) the manager
@@ -359,6 +361,7 @@ remote:
   folder: ""
   auto_copy: true
   delete_after_copy: false
+  pull_missing: false
   copy_dir: ""
   join_port: 7340
   relay: ""

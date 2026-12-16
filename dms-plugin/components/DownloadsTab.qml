@@ -442,13 +442,15 @@ Item {
 
     //: A download that finishes (or fails) is recorded: read the history
     //: again, so it stays listed once aria2 forgets it.
-    property int finishedSeen: -1
+    property string finishedSeen: ""
 
     Connections {
         target: tab.service
         function onSnapshotChanged() {
             const c = tab.service.counts || ({})
-            const finished = (c.complete || 0) + (c.error || 0)
+            // A phone's that was copied and deleted there between two looks
+            // only goes: the rows count too.
+            const finished = ((c.complete || 0) + (c.error || 0)) + "/" + (tab.service.downloads || []).length
             if (finished !== tab.finishedSeen) {
                 tab.finishedSeen = finished
                 tab.service.loadHistory()

@@ -26,7 +26,7 @@ Item {
     //: switch saves at once under that name even after an unsaved rename.
     property var origins: []
 
-    readonly property int onCount: rules.filter(r => r.enabled !== false).length
+    readonly property int enabledCount: rules.filter(r => r.enabled !== false).length
     readonly property bool masterOn: !!service && service.rulesEnabled
 
     function savedFor(index) {
@@ -316,7 +316,7 @@ Item {
             anchors.leftMargin: 4
             anchors.verticalCenter: parent.verticalCenter
             width: Math.min(implicitWidth, parent.width - 8)
-            text: tab.onCount + " of " + tab.rules.length + " on" + (tab.masterOn ? "" : " · none run while automatic actions are off")
+            text: tab.enabledCount + " of " + tab.rules.length + " on" + (tab.masterOn ? "" : " · none run while automatic actions are off")
             font.pixelSize: Theme.fontSizeSmall + 1
             font.weight: Font.DemiBold
             color: Theme.surfaceVariantText

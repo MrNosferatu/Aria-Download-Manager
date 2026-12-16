@@ -208,13 +208,6 @@ Item {
         service.get("/api/remote/settings", (data, error) => { if (!error && data) tab.phoneSet = data })
     }
 
-    function pullWords(r) {
-        const n = r.pulling || 0
-        if (n)
-            return "Pulling " + n + " download" + (n === 1 ? "" : "s") + " from the phone · " + (r.here || 0) + " already here"
-        return r.copying ? "Still copying " + r.copying + " · nothing else is missing" : "Nothing is missing: " + (r.here || 0) + " already here"
-    }
-
     function savePhone(body) {
         service.post("/api/remote/settings", body, "Saved", data => { if (data) tab.phoneSet = data })
     }
@@ -1879,12 +1872,12 @@ Item {
 
                         Column {
                             anchors.left: parent.left
-                            anchors.right: pullButton.left
+                            anchors.right: pullSwitch.left
                             anchors.rightMargin: 8
                             anchors.verticalCenter: parent.verticalCenter
 
                             StyledText {
-                                text: "Pull what is missing here"
+                                text: "Keep checking for missing files"
                                 font.pixelSize: Theme.fontSizeSmall + 1
                                 color: Theme.surfaceText
                             }
@@ -1892,25 +1885,19 @@ Item {
                             StyledText {
                                 width: parent.width
                                 wrapMode: Text.WordWrap
-                                text: "Finds finished downloads and files not on this computer."
+                                text: "Every minute. A finished one not on this computer is copied, also one you deleted here."
                                 font.pixelSize: Theme.fontSizeSmall - 1
                                 color: Theme.surfaceVariantText
                             }
                         }
 
-                        PillButton {
-                            id: pullButton
+                        BoolSwitch {
+                            id: pullSwitch
 
                             anchors.right: parent.right
                             anchors.verticalCenter: parent.verticalCenter
-                            size: 34
-                            kind: "outlined"
-                            icon: "download"
-                            text: "Check and pull"
-                            onClicked: service.post("/api/remote/pull", {}, "", data => {
-                                                        if (data)
-                                                            service.notice(tab.pullWords(data))
-                                                    })
+                            checked: tab.phoneSet.pull_missing === true
+                            onToggled: value => tab.savePhone({"pull_missing": value})
                         }
                     }
 

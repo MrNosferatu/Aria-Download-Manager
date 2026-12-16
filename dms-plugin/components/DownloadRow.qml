@@ -26,7 +26,7 @@ Rectangle {
 
     //: Downloading on a paired phone (the manager's remote/): its file is
     //: there, and comes here once copied back.
-    readonly property bool onPhone: dl.engine === "remote"
+    readonly property bool fromPhone: dl.engine === "remote"
     readonly property var phone: dl.device || ({})
     readonly property var remote: dl.remote || ({})
     readonly property bool phoneAway: phone.link === "mailbox" || phone.link === "offline"
@@ -149,10 +149,10 @@ Rectangle {
                          "text": "Fetching details",
                          "color": Theme.surfaceVariantText
                      })
-        if (onPhone)
+        if (fromPhone)
             out.push({
-                         "text": phone.name || "Phone",
-                         "color": phoneAway ? Theme.surfaceVariantText : Theme.primary
+                         "text": finished ? "Done on " + (phone.name || "the phone") : (phone.name || "Phone"),
+                         "color": finished ? Theme.success : (phoneAway ? Theme.surfaceVariantText : Theme.primary)
                      })
         // The tile is the status; badges are for extras only.
         if (fileMissing)
@@ -229,7 +229,7 @@ Rectangle {
         if (status === "waiting")
             return dl.queuePosition !== undefined && dl.queuePosition !== null ? "#" + (dl.queuePosition + 1) + " in queue" : "Queued"
         if (status === "complete")
-            return "Done"
+            return fromPhone && compact ? "Done on phone" : "Done"
         if (verifying)
             return Math.floor(barFraction * 100) + "%"
         return Math.floor(dl.progress || 0) + "%"
@@ -259,7 +259,7 @@ Rectangle {
             return "Failed" + (code ? " · " + code[1] : "")
         }
         case "complete":
-            return "Done" + (dl.total > 0 ? " · " + Fmt.bytes(dl.total) : "")
+            return (fromPhone ? (remote.copying ? "Copying here" : "Done on phone") : "Done") + (dl.total > 0 ? " · " + Fmt.bytes(dl.total) : "")
         default:
             return pctText
         }
@@ -279,7 +279,7 @@ Rectangle {
     //: are in the detail view. A failure replaces the line with its reason,
     //: and the odd states say what is going on in words.
     readonly property string metaText: {
-        if (onPhone)
+        if (fromPhone)
             return phoneMeta()
         if (status === "error" && dl.errorMessage) {
             const known = service ? service.explainError(dl.errorMessage) : null
@@ -367,7 +367,7 @@ Rectangle {
     //: The one action that fits the state, shown as a button; the rest are
     //: behind the ⋮ toggle.
     readonly property var primaryAction: {
-        if (onPhone) {
+        if (fromPhone) {
             if (status === "active")
                 return {
                     "icon": "pause",
@@ -494,13 +494,13 @@ Rectangle {
                          "run": () => service.post("/api/download/" + gid + "/resume", null, "Started",
                                                    () => service.releaseHold(gid))
                      })
-        if (onPhone && status === "complete" && remote.canCopy && !remote.copying)
+        if (fromPhone && status === "complete" && remote.canCopy && !remote.copying)
             out.push({
                          "icon": "download",
                          "text": remote.copied ? "Copy here again" : "Copy to this computer",
                          "run": () => service.post("/api/download/" + gid + "/copy", null, "Copying from the phone")
                      })
-        if (queued && status !== "waiting" && !onPhone)
+        if (queued && status !== "waiting" && !fromPhone)
             out.push({
                          "icon": "vertical_align_top",
                          "group": "queue",
@@ -510,7 +510,7 @@ Rectangle {
                                                        "how": "POS_SET"
                                                    }, "")
                      })
-        if (queued && !onPhone) {
+        if (queued && !fromPhone) {
             out.push({
                          "icon": "arrow_upward",
                          "group": "queue",
@@ -570,7 +570,7 @@ Rectangle {
                              service.notice("Link copied")
                          }
                      })
-        if (status === "complete" && dl.path && !fileMissing && !onPhone)
+        if (status === "complete" && dl.path && !fileMissing && !fromPhone)
             out.push({
                          "icon": "refresh",
                          "text": "Download again",
@@ -809,7 +809,8 @@ Rectangle {
                     anchors.left: parent.left
                     anchors.verticalCenter: parent.verticalCenter
                     width: Math.max(0, Math.min(implicitWidth, parent.width - (badgeRow.visible ? badgeRow.width : 0)
-                                                - (vpnMark.visible ? vpnMark.width + 6 : 0) - pct.implicitWidth - 16))
+                                                - (vpnMark.visible ? vpnMark.width + 6 : 0)
+                                                - (phoneMark.visible ? phoneMark.width + 6 : 0) - pct.implicitWidth - 16))
                     text: row.dl.name || row.gid
                     font.pixelSize: row.compact ? Theme.fontSizeSmall + 1 : Theme.fontSizeMedium
                     font.weight: Font.DemiBold
@@ -841,6 +842,19 @@ Rectangle {
                     name: "shield"
                     size: 14
                     color: Theme.primary
+                }
+
+                //: And so does being on the phone, ticked once done there.
+                DankIcon {
+                    id: phoneMark
+
+                    visible: row.compact && row.fromPhone
+                    anchors.left: vpnMark.visible ? vpnMark.right : nameText.right
+                    anchors.leftMargin: 6
+                    anchors.verticalCenter: parent.verticalCenter
+                    name: row.finished ? "mobile_friendly" : "smartphone"
+                    size: 14
+                    color: row.finished ? Theme.success : (row.phoneAway ? Theme.surfaceVariantText : Theme.primary)
                 }
 
                 Row {

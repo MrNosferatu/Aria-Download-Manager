@@ -217,7 +217,7 @@ func (a *App) aria2Unfinished(ctx context.Context) ([]*state.Row, error) {
 var remoteSettings = []struct {
 	key    string
 	isBool bool
-}{{"auto_copy", true}, {"delete_after_copy", true}, {"copy_dir", false}, {"folder", false}, {"send_to", false}, {"relay", false}, {"relay_token", false}}
+}{{"auto_copy", true}, {"delete_after_copy", true}, {"pull_missing", true}, {"copy_dir", false}, {"folder", false}, {"send_to", false}, {"relay", false}, {"relay_token", false}}
 
 func (a *App) remoteSettingsView() map[string]any {
 	sec := a.Cfg.View().Remote.Saved
@@ -260,7 +260,11 @@ func (a *App) routesMore(r *web.Router) {
 					case "resume":
 						return a.Remote.Resume(gid)
 					}
-					return a.Remote.Remove(gid, deleteFiles)
+					if err := a.Remote.Remove(gid, deleteFiles); err != nil {
+						return err
+					}
+					a.History.Remove(gid)
+					return nil
 				case qbt.IsGID(gid):
 					switch action {
 					case "pause":
@@ -512,19 +516,6 @@ func (a *App) routesMore(r *web.Router) {
 		}
 		a.Poller.Poke()
 		return ok(a.remoteSettingsView()), nil
-	})
-	r.POST("/api/remote/pull", func(ctx context.Context, req *web.Request) (any, error) {
-		b := web.ParseOptionalBody(req)
-		device := b.StrOr("device", "")
-		if err := b.Err(); err != nil {
-			return nil, err
-		}
-		res, err := a.Remote.Pull(device)
-		if err != nil {
-			return nil, err
-		}
-		a.Poller.Poke()
-		return res, nil
 	})
 	r.POST("/api/remote/pair", func(ctx context.Context, req *web.Request) (any, error) {
 		b := web.ParseBody(req)

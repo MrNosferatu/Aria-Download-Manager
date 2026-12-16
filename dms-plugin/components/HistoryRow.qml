@@ -313,13 +313,36 @@ Rectangle {
             spacing: 8
 
             StyledText {
-                width: Math.max(0, Math.min(implicitWidth, parent.width - (missingBadge.visible ? missingBadge.width + 8 : 0)))
+                width: Math.max(0, Math.min(implicitWidth, parent.width - (missingBadge.visible ? missingBadge.width + 8 : 0)
+                                                - (phoneBadge.visible ? phoneBadge.width + 8 : 0)))
                 text: row.entry.name || row.entry.key || ""
                 font.pixelSize: Theme.fontSizeSmall + 1
                 font.weight: Font.DemiBold
                 color: Theme.surfaceText
                 wrapMode: Text.NoWrap
                 elide: Text.ElideMiddle
+            }
+
+            //: A phone downloaded it (its name is kept with the record).
+            Rectangle {
+                id: phoneBadge
+
+                anchors.verticalCenter: parent.verticalCenter
+                visible: !!row.entry.phone
+                width: phoneLabel.implicitWidth + 14
+                height: 19
+                radius: 6
+                color: Theme.withAlpha(Theme.success, 0.14)
+
+                StyledText {
+                    id: phoneLabel
+
+                    anchors.centerIn: parent
+                    text: row.listMode ? "Phone" : "Done on " + (row.entry.phone || "")
+                    font.pixelSize: Theme.fontSizeSmall - 1
+                    font.weight: Font.DemiBold
+                    color: Theme.success
+                }
             }
 
             Rectangle {

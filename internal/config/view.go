@@ -99,13 +99,16 @@ type RemoteView struct {
 	AutoCopy bool
 	// DeleteAfterCopy: a download copied back here is deleted from the phone.
 	DeleteAfterCopy bool
-	CopyDir         string // "" when unset
-	Folder          string // "" when unset
-	SendTo          string // trimmed
-	Relay           string // trimmed
-	RelayToken      string // trimmed
-	Connections     int64
-	JoinPort        *int64 // nil when unset or not a number
+	// PullMissing: finished phone downloads that are not here are looked for
+	// in the background, and copied.
+	PullMissing bool
+	CopyDir     string // "" when unset
+	Folder      string // "" when unset
+	SendTo      string // trimmed
+	Relay       string // trimmed
+	RelayToken  string // trimmed
+	Connections int64
+	JoinPort    *int64 // nil when unset or not a number
 	// Saved is the section as written, for the Settings page.
 	Saved map[string]any
 }
@@ -304,6 +307,7 @@ func buildView(data map[string]any) *View {
 		Enabled:         pyx.Truthy(setting("enabled", true)),
 		AutoCopy:        pyx.Truthy(setting("auto_copy", true)),
 		DeleteAfterCopy: pyx.Truthy(setting("delete_after_copy", false)),
+		PullMissing:     pyx.Truthy(setting("pull_missing", false)),
 		CopyDir:         text(setting("copy_dir", "")),
 		Folder:          text(setting("folder", "")),
 		SendTo:          trim(text(setting("send_to", ""))),

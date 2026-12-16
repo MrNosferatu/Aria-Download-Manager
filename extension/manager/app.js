@@ -352,7 +352,8 @@ function applyState(state) {
   setCount('error', (counts.error ?? 0) + pastFailed);
   // A download that finishes (or fails) is recorded: read the history again,
   // so it stays listed once aria2 forgets it.
-  const finished = (counts.complete ?? 0) + (counts.error ?? 0);
+  // A phone's that was copied and deleted there between two looks only goes.
+  const finished = `${(counts.complete ?? 0) + (counts.error ?? 0)}/${(state.downloads || []).length}`;
   if (finished !== S.finishedSeen) {
     S.finishedSeen = finished;
     loadHistory();
@@ -681,8 +682,9 @@ function badgesFor(dl) {
   if (dl.engine === 'remote') {
     const d = dl.device || {};
     const away = d.link === 'mailbox' || d.link === 'offline';
-    tags.push(`<span class="tag tag-phone${away ? ' is-away' : ''}" title="On ${escapeHtml(d.name || 'the phone')}, `
-      + `${escapeHtml(LINK_WORDS[d.link] || '')}">${escapeHtml(d.name || 'Phone')}</span>`);
+    const done = dl.status === 'complete';
+    tags.push(`<span class="tag ${done ? 'tag-complete' : `tag-phone${away ? ' is-away' : ''}`}" title="On ${escapeHtml(d.name || 'the phone')}, `
+      + `${escapeHtml(LINK_WORDS[d.link] || '')}">${done ? 'Done on ' : ''}${escapeHtml(d.name || (done ? 'the phone' : 'Phone'))}</span>`);
   }
   if (dl.fileExists === false) tags.push('<span class="tag tag-missing">File missing</span>');
   const ruleState = S.state?.rules?.downloads?.[dl.gid] || {};
@@ -1937,6 +1939,7 @@ async function loadPhoneSettings() {
     const set = await api('/api/remote/settings');
     $('#phone-autocopy').checked = Boolean(set.auto_copy);
     $('#phone-deletecopied').checked = Boolean(set.delete_after_copy);
+    $('#phone-pullmissing').checked = Boolean(set.pull_missing);
     $('#phone-copydir').value = set.copy_dir || '';
     $('#phone-folder').value = set.folder || '';
     // The same setting the extension's Settings page shows (remote.send_to).
@@ -2039,18 +2042,7 @@ function wirePhone() {
   const save = (body) => act('/api/remote/settings', { method: 'POST', body }, 'Saved').catch(() => {});
   $('#phone-autocopy').addEventListener('change', (e) => save({ auto_copy: e.target.checked }));
   $('#phone-deletecopied').addEventListener('change', (e) => save({ delete_after_copy: e.target.checked }));
-  $('#phone-pull').addEventListener('click', async (e) => {
-    const btn = e.currentTarget;
-    btn.disabled = true;
-    try {
-      const r = await act('/api/remote/pull', { method: 'POST', body: {} });
-      toast(r.pulling ? `Pulling ${r.pulling} download${r.pulling === 1 ? '' : 's'} from the phone · ${r.here} already here`
-        : r.copying ? `Still copying ${r.copying} · nothing else is missing`
-          : `Nothing is missing: ${r.here} already here`, 'ok');
-    } catch { /* the toast said why */ } finally {
-      btn.disabled = false;
-    }
-  });
+  $('#phone-pullmissing').addEventListener('change', (e) => save({ pull_missing: e.target.checked }));
   $('#phone-copydir').addEventListener('change', (e) => save({ copy_dir: e.target.value.trim() }));
   $('#phone-folder').addEventListener('change', (e) => save({ folder: e.target.value.trim() }));
   $('#phone-sendto').addEventListener('change', (e) => save({ send_to: e.target.value }));
@@ -3061,7 +3053,7 @@ function renderPast(container, rows) {
   }
   if (S.pastBox.parentNode !== container || container.lastElementChild !== S.pastBox) container.append(S.pastBox);
   // Redrawn only when what it shows changed: an open detail keeps its place.
-  const signature = JSON.stringify([rows.map((e) => [e.key, e.status, e.file_exists, e.finished_at, S.selection.has(`h:${e.key}`)]),
+  const signature = JSON.stringify([rows.map((e) => [e.key, e.status, e.path, e.file_exists, e.finished_at, S.selection.has(`h:${e.key}`)]),
     S.historyOpen, S.selecting, S.paneGid, WIDE.matches]);
   if (signature === S.pastSignature) return;
   S.pastSignature = signature;
@@ -3084,7 +3076,7 @@ function renderPast(container, rows) {
     const primary = open ? '' : failed || missing || partway
       ? (e.url ? `<button class="btn btn-sm" data-hist="readd" data-key="${key}">${icon(partway ? 'play' : 'retry')}${
         failed ? 'Retry' : partway ? 'Resume' : 'Again'}</button>` : '')
-      : `<button class="btn btn-sm" data-hist="open" data-key="${key}">${icon('open')}Open</button>`;
+      : e.path ? `<button class="btn btn-sm" data-hist="open" data-key="${key}">${icon('open')}Open</button>` : '';
     const picked = S.selection.has(`h:${e.key}`);
     return `<article class="dl is-${failed ? 'error' : missing ? 'missing' : 'complete'}${open ? ' is-open' : ''}${picked ? ' is-selected' : ''}${current ? ' is-current' : ''}" data-entry="${key}">
       <div class="dl-main" data-hist="${S.selecting ? 'pick' : 'toggle'}" data-key="${key}">
@@ -3092,12 +3084,12 @@ function renderPast(container, rows) {
         <span class="dl-tile" aria-hidden="true"><svg class="ico" viewBox="0 0 24 24"><path d="${kind.path}"/></svg></span>
         <div class="dl-body">
           <div class="dl-title"><span class="dl-name" title="${escapeHtml(e.path || e.name || '')}">${escapeHtml(e.name || e.key)}</span>
-            <span class="dl-badges">${missing ? '<span class="tag tag-missing">File missing</span>' : ''}</span></div>
+            <span class="dl-badges">${e.phone ? `<span class="tag tag-complete">Done on ${escapeHtml(e.phone)}</span>` : ''}${missing ? '<span class="tag tag-missing">File missing</span>' : ''}</span></div>
           <div class="dl-meta">${failed ? `<span class="err">${escapeHtml(e.error || 'Failed')}</span>` : meta}</div>
         </div>
         <div class="dl-actions"${S.selecting ? ' hidden' : ''}>
           ${primary}
-          ${!missing && !failed && !open ? `<button class="btn btn-icon btn-sm" data-hist="folder" data-key="${key}" title="Show in folder" aria-label="Show in folder">${icon('folder')}</button>` : ''}
+          ${e.path && !missing && !failed && !open ? `<button class="btn btn-icon btn-sm" data-hist="folder" data-key="${key}" title="Show in folder" aria-label="Show in folder">${icon('folder')}</button>` : ''}
           ${open ? `<button class="btn btn-icon btn-sm hist-fold" data-hist="toggle" data-key="${key}" title="Fold" aria-label="Fold">${icon('chevron')}</button>`
             : `<button class="btn btn-icon btn-sm btn-danger" data-hist="remove" data-key="${key}" title="Forget this entry" aria-label="Forget this entry">${icon('trash')}</button>`}
         </div>

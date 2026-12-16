@@ -283,11 +283,11 @@
               <span class="hint">Files and all, after every file has arrived here and been checked.</span></span>
             <span class="switch"><input type="checkbox" id="phone-deletecopied"><span class="track"><span class="knob"></span></span></span>
           </label>
-          <div class="setting">
-            <span class="text"><span class="label">Pull what is missing here</span>
-              <span class="hint">Checks every finished download this computer sent, and copies the files not here.</span></span>
-            <button type="button" class="btn btn-sm btn-tonal" id="phone-pull">Check and pull</button>
-          </div>
+          <label class="setting" for="phone-pullmissing">
+            <span class="text"><span class="label">Keep checking for missing files</span>
+              <span class="hint">Every minute, on the same network. A finished download or file not on this computer is copied, also one you deleted here.</span></span>
+            <span class="switch"><input type="checkbox" id="phone-pullmissing"><span class="track"><span class="knob"></span></span></span>
+          </label>
           <div class="grid2">
             <label class="field"><span>Copy into <small>blank: where a normal download goes</small></span>
               <input id="phone-copydir" placeholder="Download folder" spellcheck="false"></label>

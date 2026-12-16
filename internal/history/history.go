@@ -256,11 +256,14 @@ func (h *History) Observe(snapshot *state.Snapshot) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	for _, d := range snapshot.Downloads {
-		if d.IsMetadata || d.Engine == state.EngineRemote {
+		phone := d.Engine == state.EngineRemote
+		// Of a phone's, what this computer sent and the phone finished.
+		if d.IsMetadata || phone && (d.Job == nil || !d.Job.Mine || d.Status != state.StatusComplete) {
 			continue
 		}
 		key := d.Path
-		if key == "" {
+		// A phone's has no path here until it is copied: one row either way.
+		if key == "" || phone {
 			key = d.GID
 		}
 		if key == "" {
@@ -306,6 +309,9 @@ func (h *History) Observe(snapshot *state.Snapshot) {
 			"finished_at": or(completedOn, or(ex["finished_at"], now)),
 			"first_seen":  or(ex["first_seen"], now),
 			"added_at":    or(addedAt, or(ex["added_at"], or(ex["first_seen"], now))),
+		}
+		if phone && d.Device != nil {
+			entry["phone"] = d.Device.Name
 		}
 		for _, extra := range detailKeys {
 			if v, ok := ex[extra]; ok {

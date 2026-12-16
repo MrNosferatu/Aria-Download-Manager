@@ -861,6 +861,7 @@ func (a *App) removeOne(ctx context.Context, gid string, force, purge, deleteFil
 		if err := a.Remote.Remove(gid, deleteFiles); err != nil {
 			return nil, err
 		}
+		a.History.Remove(gid)
 		a.Poller.Poke()
 		return map[string]any{"ok": true}, nil
 	}

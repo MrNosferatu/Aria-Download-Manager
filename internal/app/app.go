@@ -128,7 +128,11 @@ func New(cfg *config.Config) *App {
 		return a.Sorting.FolderFor(a.Sorting.CategoryOf(name), "")
 	}
 	a.Rules.PhoneDelete = a.Remote.DeleteCopied
-	a.Remote.OnCopied = func(dl *state.Row) { a.Rules.Copied(context.Background(), dl) }
+	a.Remote.OnCopied = func(dl *state.Row) {
+		// Recorded now: deleted from the phone, the row is gone by the next poll.
+		a.History.Observe(&state.Snapshot{Downloads: []*state.Row{dl}})
+		a.Rules.Copied(context.Background(), dl)
+	}
 	a.Poller.AddRemoteSource(a.Remote.Rows)
 	a.Poller.AddExtra("remote", extra(a.Remote.PublicState))
 	a.Session = session.New(filepath.Join(config.StateDir(), "session.json"), a.Event)

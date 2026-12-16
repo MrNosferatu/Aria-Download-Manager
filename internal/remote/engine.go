@@ -262,6 +262,8 @@ type Engine struct {
 	hubs      map[[2]string]*RelayHub
 	saveTimer *time.Timer
 	started   bool
+	stopWatch chan struct{}
+	failed    map[string]float64 // job id -> when its copy last failed
 	Join      *JoinDesk
 }
 
@@ -274,7 +276,7 @@ func NewEngine(cfg *config.Config, stateDir string, onEvent EventFunc, poke func
 		poke = func() {}
 	}
 	e := &Engine{cfg: cfg, dir: filepath.Join(stateDir, "remote"), onEvent: onEvent, Poke: poke,
-		devices: map[string]*Device{}, copies: map[string]*copyJob{}, hubs: map[[2]string]*RelayHub{}}
+		devices: map[string]*Device{}, copies: map[string]*copyJob{}, failed: map[string]float64{}, hubs: map[[2]string]*RelayHub{}}
 	e.Join = newJoinDesk(e)
 	return e
 }
@@ -334,6 +336,8 @@ func (e *Engine) Start() error {
 	for _, id := range e.devOrder {
 		e.startLink(e.devices[id])
 	}
+	e.stopWatch = make(chan struct{})
+	go e.watchMissing(e.stopWatch)
 	return nil
 }
 
@@ -359,6 +363,10 @@ func (e *Engine) Stop() {
 	}
 	if e.saveTimer != nil {
 		e.saveTimer.Stop()
+	}
+	if e.stopWatch != nil {
+		close(e.stopWatch)
+		e.stopWatch = nil
 	}
 	if e.started {
 		_ = e.save()
@@ -1113,56 +1121,65 @@ func (e *Engine) resumeCopies(dev *Device, stale bool) {
 	}
 }
 
-// copyStale: a copy that got nothing for this many seconds is asked for again
-// by Pull.
+// copyStale: a copy that got nothing for this many seconds is asked for again.
 const copyStale = 30
 
-// Pull checks every finished download this computer sent to a phone (devID, or
-// every phone in reach) and copies what is not on this computer: the whole
-// download, or only the files missing from its folder.
-func (e *Engine) Pull(devID string) (map[string]any, error) {
+// PullEvery is how often remote.pull_missing looks.
+var PullEvery = time.Minute
+
+// pullRetry: a copy that failed (a full disk) is tried again after this many
+// seconds, not at every look.
+const pullRetry = 600
+
+// watchMissing pulls what is missing here, in the background.
+func (e *Engine) watchMissing(stop chan struct{}) {
+	tick := time.NewTicker(PullEvery)
+	defer tick.Stop()
+	for {
+		select {
+		case <-stop:
+			return
+		case <-tick.C:
+		}
+		if e.cfg.View().Remote.PullMissing {
+			e.pullMissing()
+		}
+	}
+}
+
+// pullMissing checks every finished download this computer sent to a phone in
+// reach and copies what is not on this computer: the whole download, or only
+// the files missing from its folder.
+func (e *Engine) pullMissing() {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	reached := false
-	var pulling, here, busy int64
 	for _, id := range e.devOrder {
 		dev := e.devices[id]
-		if !dev.Paired || devID != "" && id != devID || linkState(dev) != LAN {
+		if !dev.Paired || linkState(dev) != LAN {
 			continue
 		}
-		reached = true
 		e.resumeCopies(dev, true)
 		for _, jobID := range append([]string{}, dev.Jobs.keys...) {
 			job, _ := dev.Jobs.get(jobID)
-			if job["status"] != "done" || job["added_by"] != e.Me.ID || dev.Removing[jobID] {
-				continue
-			}
-			if _, copying := e.copies[jobID]; copying {
-				busy++
+			_, copying := e.copies[jobID]
+			if copying || job["status"] != "done" || job["added_by"] != e.Me.ID || dev.Removing[jobID] ||
+				now()-e.failed[jobID] < pullRetry {
 				continue
 			}
 			plan, some := e.missing(dev, jobID, job)
 			switch {
 			case some && len(plan) == 0:
-				here++
 				continue
 			case some:
+				e.event("info", fmt.Sprintf("%s: %d file(s) missing here, copying from %s", jobName(jobID, job), len(plan), orStr(dev.Name, dev.ID)))
 				// The rest was only looked at, not compared: the phone keeps its copy.
 				e.beginCopy(dev, jobID, plan, true, true)
 			default:
-				e.startCopy(dev, jobID, true)
-			}
-			if _, copying := e.copies[jobID]; copying {
-				pulling++
+				e.startCopy(dev, jobID, false)
 			}
 		}
 	}
-	if !reached {
-		return nil, rerr(409, "no phone on this network: copying works on the same network only")
-	}
-	e.event("info", fmt.Sprintf("Checked the phone's downloads: %d already here, %d being copied, %d to pull", here, busy, pulling))
 	go e.Poke()
-	return map[string]any{"ok": true, "pulling": pulling, "here": here, "copying": busy}, nil
 }
 
 // missing looks for a finished phone download on this computer. some is false
@@ -1309,6 +1326,7 @@ func (e *Engine) beginCopy(dev *Device, jobID string, plan []planItem, short, qu
 		c.fh, err = os.Create(c.part)
 	}
 	if err != nil {
+		e.failed[jobID] = now()
 		e.event("error", fmt.Sprintf("Copying %s from %s: %v", name, dev.Name, err))
 		return
 	}
@@ -1415,6 +1433,7 @@ func (e *Engine) onEnd(dev *Device, body map[string]any) {
 		}
 	} else {
 		_ = os.Remove(c.part)
+		e.failed[c.jobID] = now()
 		why := "the file did not match"
 		if c.err != nil {
 			why = c.err.Error()
