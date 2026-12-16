@@ -306,7 +306,7 @@ Rectangle {
         if (ruleCountdown && ruleCountdown.below)
             return Fmt.speed(shownSpeed) + " — under " + Fmt.speed(ruleCountdown.below) + " for "
                     + (ruleCountdown.left > 0 ? ruleCountdown.elapsed.toFixed(1) + " of " + ruleCountdown.threshold + " s"
-                                              : "over " + ruleCountdown.threshold + " s, nothing queued to let ahead")
+                                              : "over " + ruleCountdown.threshold + " s, no other torrent queued on this computer")
         const size = dl.total ? Fmt.bytes(dl.total) : ""
         const sofar = dl.total ? Fmt.bytes(dl.completed) + " of " + size : Fmt.bytes(dl.completed)
         const home = Quickshell.env("HOME") || ""

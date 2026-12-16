@@ -1278,7 +1278,8 @@ func (e *Engine) row(dev *Device, jobID string, job map[string]any, link string)
 	total := intOf(orAny(orAny(job["total"], job["size"]), int64(0)))
 	done := intOf(orAny(job["done"], int64(0)))
 	speed := int64(0)
-	if status == "active" {
+	// A phone out of reach sends no progress: its last speed is not current.
+	if status == "active" && (link == LAN || link == RELAY) {
 		speed = intOf(orAny(job["speed"], int64(0)))
 	}
 	errm, _ := orAny(job["error"], map[string]any{}).(map[string]any)

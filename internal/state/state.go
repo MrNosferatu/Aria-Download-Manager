@@ -651,6 +651,10 @@ func (p *Poller) PollOnce(ctx context.Context) (*Snapshot, error) {
 		rows := safeRows(src)
 		for _, row := range rows {
 			row.Speed = row.DownloadSpeed
+			// Listed and counted with the rest, so in the total too.
+			if row.Status == StatusActive {
+				downTotal += row.Speed
+			}
 			downloads = append(downloads, row)
 		}
 	}

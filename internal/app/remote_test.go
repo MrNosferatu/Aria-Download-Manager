@@ -225,6 +225,18 @@ func TestRemote(t *testing.T) {
 	big := gidOf(body)
 	c.Check("a long one starts", wait(10, func() bool { return field(big, "status") == "active" }))
 	c.Check("progress arrives", wait(10, func() bool { return i64(field(big, "completed")) > 0 }))
+	c.Check("the total speed counts the phone's downloads", wait(10, func() bool {
+		snap := m.Snapshot()
+		phone := false
+		var sum int64
+		for _, d := range testkit.L(snap["downloads"]) {
+			if r := testkit.M(d); r["status"] == "active" {
+				sum += i64(r["speed"])
+				phone = phone || r["gid"] == big && i64(r["speed"]) > 0
+			}
+		}
+		return phone && i64(testkit.M(snap["global"])["downloadSpeed"]) == sum
+	}), m.Snapshot()["global"])
 	st, _ = call("POST", "/api/download/"+big+"/pause", nil)
 	c.Check("pause from the desktop", st == 200 && wait(10, func() bool { return field(big, "status") == "paused" }), row(big))
 	agent.Do(func() { agent.Delay = 0 })
