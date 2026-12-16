@@ -37,8 +37,14 @@ Item {
     //: A selection can mix the two cases, so they are counted separately: the
     //: unfinished ones are cleaned up without asking, and only the finished
     //: ones raise the question of whether to keep what was downloaded.
-    readonly property var selectedFinished: selectedLive.filter(g => (byGid[g] || {}).status === "complete")
-    readonly property var selectedUnfinished: selectedLive.filter(g => (byGid[g] || {}).status !== "complete")
+    //: A seeding torrent is finished too: its files are whole and must not go
+    //: with the part files of the unfinished ones.
+    function isFinished(g) {
+        const d = byGid[g] || {}
+        return d.status === "complete" || !!d.seeder
+    }
+    readonly property var selectedFinished: selectedLive.filter(g => isFinished(g))
+    readonly property var selectedUnfinished: selectedLive.filter(g => !isFinished(g))
 
     readonly property var selectedGids: Object.keys(selection).filter(g => selection[g])
     //: Live downloads, and finished ones aria2 forgot ("h:" + key), which

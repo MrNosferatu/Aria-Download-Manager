@@ -815,6 +815,8 @@ function updateRow(row, dl) {
 async function removeDownload(gid, deleteFiles, okMessage) {
   const query = `?force=true&purge=true${deleteFiles ? '&delete_files=true' : ''}`;
   await act(`/api/download/${gid}${query}`, { method: 'DELETE' }, okMessage);
+  // The manager forgets its record too; a history fetched before would bring it back.
+  loadHistory();
 }
 
 /* A finished download asks: its file is the point, so removing the row and
@@ -4157,12 +4159,15 @@ async function bulk(action, gids, deleteFiles) {
   });
 }
 
+// Whole files: a finished download, or a torrent still seeding.
+const isDone = (d) => d.status === 'complete' || !!d.seeder;
+
 /* Unfinished downloads are cleaned up without asking. Only the finished ones
    in the selection raise the question. */
 function askBulkRemove() {
   const rows = selectedRows();
   if (!rows.length) { runBulkRemove(false); return; }
-  const finished = rows.filter((d) => d.status === 'complete');
+  const finished = rows.filter(isDone);
   if (!finished.length) { runBulkRemove(false); return; }
   const rest = rows.length - finished.length;
   $('#bulk-question').textContent =
@@ -4173,8 +4178,8 @@ function askBulkRemove() {
 
 async function runBulkRemove(keepFinishedFiles) {
   const rows = selectedRows();
-  const finished = rows.filter((d) => d.status === 'complete').map((d) => d.gid);
-  const unfinished = rows.filter((d) => d.status !== 'complete').map((d) => d.gid);
+  const finished = rows.filter(isDone).map((d) => d.gid);
+  const unfinished = rows.filter((d) => !isDone(d)).map((d) => d.gid);
   $('#bulk-confirm').hidden = true;
   let out = null;
   if (unfinished.length) out = await bulk('remove', unfinished, true);
@@ -4182,7 +4187,8 @@ async function runBulkRemove(keepFinishedFiles) {
   if (out && out.message) toast(out.message, 'ok');
   const past = selectedPast();
   for (const key of past) await api('/api/history/remove', { method: 'POST', body: { key } }).catch(() => {});
-  if (past.length) { toast(past.length === 1 ? 'Forgotten' : `Forgot ${past.length}`, 'ok'); loadHistory(); }
+  if (past.length) toast(past.length === 1 ? 'Forgotten' : `Forgot ${past.length}`, 'ok');
+  if (past.length || finished.length) loadHistory();
   S.selection.clear();
   renderBulkBar();
 }

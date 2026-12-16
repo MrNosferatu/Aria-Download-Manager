@@ -868,9 +868,7 @@ func (a *App) removeOne(ctx context.Context, gid string, force, purge, deleteFil
 		if err := a.QB.Remove(ctx, gid, deleteFiles); err != nil {
 			return nil, err
 		}
-		if deleteFiles {
-			a.History.Remove(gid)
-		}
+		a.History.Remove(gid)
 		a.Poller.Poke()
 		return map[string]any{"ok": true}, nil
 	}

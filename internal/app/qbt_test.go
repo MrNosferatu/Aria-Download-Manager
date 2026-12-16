@@ -1,6 +1,7 @@
 package app_test
 
 import (
+	"fmt"
 	"context"
 	"crypto/rand"
 	"crypto/sha1"
@@ -323,6 +324,16 @@ func TestQBittorrent(t *testing.T) {
 		return false
 	}
 	c.Check("a finished torrent is in the finished list", wait(10, func() bool { return inHistory(haveGID) }))
+	st, body = call("POST", "/api/downloads/bulk", map[string]any{"gids": []any{haveGID}, "action": "remove"})
+	c.Check("bulk remove keeping the files", st == 200 && len(testkit.L(body["done"])) == 1 &&
+		wait(10, func() bool { return row(haveGID) == nil }), body)
+	time.Sleep(1500 * time.Millisecond)
+	_, err = os.Stat(filepath.Join(downloads, "have", "one.bin"))
+	c.Check("leaves the files on disk", err == nil, err)
+	c.Check("and takes it off the finished list too", !inHistory(haveGID))
+	call("POST", "/api/downloads/file", map[string]any{"data": b64(have), "filename": "have.torrent"})
+	c.Check("added again, it is whole from the kept files",
+		wait(30, func() bool { return testkit.Truthy(row(haveGID)) && fmt.Sprint(field(haveGID, "progress")) == "100" }), row(haveGID))
 	st, _ = call("DELETE", "/api/download/"+haveGID+"?delete_files=true", nil)
 	c.Check("removed with its files", st == 200 && wait(10, func() bool {
 		_, err := os.Stat(filepath.Join(downloads, "have"))

@@ -828,7 +828,8 @@ Singleton {
         const query = "?force=true&purge=true" + (deleteFiles ? "&delete_files=true" : "")
         root.del("/api/download/" + gid + query,
                  okMessage !== undefined ? okMessage
-                                         : (deleteFiles ? "Removed with its file" : "Removed"))
+                                         : (deleteFiles ? "Removed with its file" : "Removed"),
+                 () => root._dropRemovedFromHistory())
     }
 
     //: One action across a chosen set. The server reports per-gid failures
@@ -856,6 +857,8 @@ Singleton {
                       const text = message !== undefined ? message : (data && data.message)
                       if (text)
                           root.notice(text, undo)
+                      if (action === "remove")
+                          root._dropRemovedFromHistory()
                       if (callback)
                           callback(data)
                   })
@@ -1083,6 +1086,13 @@ Singleton {
             if (done)
                 done("")
         })
+    }
+
+    //: The manager forgets a removed download's record, so a history fetched
+    //: before would bring it back as a past row: fetch it again.
+    function _dropRemovedFromHistory() {
+        if (root.history)
+            root.loadHistory()
     }
 
     function loadHistory() {

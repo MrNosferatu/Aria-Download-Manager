@@ -271,9 +271,7 @@ func (a *App) routesMore(r *web.Router) {
 					if err := a.QB.Remove(ctx, gid, deleteFiles); err != nil {
 						return err
 					}
-					if deleteFiles {
-						a.History.Remove(gid)
-					}
+					a.History.Remove(gid)
 					return nil
 				case action == "pause":
 					_, err := a.RPC.Pause(ctx, gid, force)
@@ -293,7 +291,11 @@ func (a *App) routesMore(r *web.Router) {
 					a.History.Remove(gid)
 					return nil
 				}
-				return a.removeFromAria2(ctx, gid, force, true)
+				if err := a.removeFromAria2(ctx, gid, force, true); err != nil {
+					return err
+				}
+				a.History.Remove(gid)
+				return nil
 			}()
 			if err != nil {
 				failed = append(failed, map[string]any{"gid": gid, "error": err.Error()})
