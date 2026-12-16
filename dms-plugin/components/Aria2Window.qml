@@ -21,7 +21,7 @@ DankFloatingWindow {
     readonly property bool wideLayout: body.width >= 900
 
     //: Settings → Window: open floating at the chosen size, or tiled, placed
-    //: by niri or Hyprland like any other window.
+    //: by niri, Hyprland or sway like any other window.
     readonly property var cfg: service ? service.cfg : ({})
     readonly property bool floating: cfg.windowMode !== "tiled"
     //: Tiled, the width its column opens at: "default" (niri's own), "half",
@@ -117,12 +117,15 @@ DankFloatingWindow {
     // Qt's own "no limit" (QWINDOWSIZE_MAX): a 0 × 0 maximum would be ignored
     // and leave the window stuck at the size it opened with.
     maximumSize: settling ? Qt.size(implicitWidth, implicitHeight) : Qt.size(16777215, 16777215)
-    implicitWidth: parseInt(cfg.windowWidth) || 1120
-    implicitHeight: parseInt(cfg.windowHeight) || 820
+    //: The chosen size, kept inside a smaller screen (room left for bars).
+    readonly property int screenWidth: screen && screen.width > 0 ? screen.width - 48 : 16777215
+    readonly property int screenHeight: screen && screen.height > 0 ? screen.height - 80 : 16777215
+    implicitWidth: Math.max(520, Math.min(parseInt(cfg.windowWidth) || 1120, screenWidth))
+    implicitHeight: Math.max(420, Math.min(parseInt(cfg.windowHeight) || 820, screenHeight))
     visible: false
 
     onClosed: win.visible = false
-    //: On niri / Hyprland a new window tiles; set to open floating, the
+    //: On niri / Hyprland / sway a new window tiles; set to open floating, the
     //: manager asks the compositor to float this one (desktop.float_windows),
     //: so no window rule is needed.
     onVisibleChanged: {
@@ -160,9 +163,26 @@ DankFloatingWindow {
             height: win.titleBarHeight
             z: 10
 
+            //: The move starts once the pointer drags: started on the press,
+            //: the window manager takes the pointer (X11, sway) and the second
+            //: click of a double-click never arrives.
             MouseArea {
+                property point pressAt
+                property bool moving: false
+
                 anchors.fill: parent
-                onPressed: windowControls.tryStartMove()
+                onPressed: mouse => {
+                               pressAt = Qt.point(mouse.x, mouse.y)
+                               moving = false
+                           }
+                onPositionChanged: mouse => {
+                                       if (pressed && !moving && Math.abs(mouse.x - pressAt.x) + Math.abs(mouse.y - pressAt.y) > 4) {
+                                           moving = true
+                                           windowControls.tryStartMove()
+                                       }
+                                   }
+                onReleased: moving = false
+                onCanceled: moving = false
                 onDoubleClicked: win.toggleMaximize()
             }
 

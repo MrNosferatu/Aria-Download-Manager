@@ -164,7 +164,7 @@ Everything is editable in the UI; it is stored in `config.yaml` (created from
 | `torrent.engine` | `auto` | `auto` uses qbittorrent-nox when installed, `aria2` keeps torrents on aria2c |
 | `qbittorrent.managed` | `true` | `false` to use a qBittorrent you already run |
 | `aria2.stop_on_exit` | `true` | `false` keeps aria2c downloading after the manager stops |
-| `desktop.float_windows` | `true` | float the download dialog and window on niri / Hyprland |
+| `desktop.float_windows` | `true` | float the download dialog and window on niri / Hyprland / sway |
 | `vpn.folder` | `~/.config/aria-download-manager/wireguard` | the WireGuard `.conf` files the VPN picks its server from |
 | `finish.countdown_seconds` | `60` | the minute shown before the one-off shut down / suspend |
 | `rules` | stall recovery | the automatic actions (also on the *Actions* tab) |

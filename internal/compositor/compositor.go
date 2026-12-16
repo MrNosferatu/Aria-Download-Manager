@@ -1,5 +1,5 @@
-// Package compositor floats, sizes and focuses our own windows on niri and
-// Hyprland (a Wayland window cannot ask to float), and opens files and a
+// Package compositor floats, sizes and focuses our own windows on niri,
+// Hyprland and sway (a Wayland window cannot ask to float), and opens files and a
 // native folder picker for the browser front-ends.
 package compositor
 
@@ -135,6 +135,9 @@ func windows(env Env, argv []string, title *regexp.Regexp, key string) ([]map[st
 	if err != nil {
 		return nil, false
 	}
+	if argv[0] == "swaymsg" {
+		v = swayFlatten(v)
+	}
 	list, isList := v.([]any)
 	if !isList {
 		// Python iterated the value; a dict iterates keys (strings) and
@@ -220,6 +223,9 @@ func FloatWindow(titlePart string, width, height int64, exact bool) string {
 			return "hyprland"
 		}
 	}
+	if env := SwayEnv(); env != nil && swayFloat(env, titlePart, width, height, exact) {
+		return "sway"
+	}
 	return ""
 }
 
@@ -251,6 +257,9 @@ func ResizeWindow(titlePart string, width, height int64, exact bool) string {
 			return "hyprland"
 		}
 	}
+	if env := SwayEnv(); env != nil && swayResize(env, titlePart, width, height, exact) {
+		return "sway"
+	}
 	return ""
 }
 
@@ -277,6 +286,9 @@ func SizeColumn(titlePart, width string, exact bool) map[string]any {
 			run(env, "hyprctl", "dispatch", "fullscreen", "1")
 			return map[string]any{"by": "hyprland", "maximized": true}
 		}
+	}
+	if env := SwayEnv(); env != nil && swayColumn(env, titlePart, width, exact) {
+		return map[string]any{"by": "sway", "maximized": false}
 	}
 	return none
 }
@@ -387,6 +399,11 @@ func ToggleMaximize(titlePart string, exact bool) map[string]any {
 			return map[string]any{"by": "hyprland", "maximized": !pyx.Truthy(w["fullscreen"])}
 		}
 	}
+	if env := SwayEnv(); env != nil {
+		if done, filled := swayToggleFill(env, titlePart, exact); done {
+			return map[string]any{"by": "sway", "maximized": filled}
+		}
+	}
 	return map[string]any{"by": "", "maximized": nil}
 }
 
@@ -430,6 +447,9 @@ func FocusWindow(titlePart string, exact bool) map[string]any {
 			return res("hyprland", true, false)
 		}
 		return res("hyprland", false, false)
+	}
+	if env := SwayEnv(); env != nil {
+		return swayFocus(env, titlePart, exact)
 	}
 	return res("", false, false)
 }

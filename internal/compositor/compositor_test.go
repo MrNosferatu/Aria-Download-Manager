@@ -1,6 +1,7 @@
 package compositor
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -11,7 +12,7 @@ import (
 
 const fake = `#!/bin/sh
 case "$*" in
-  "msg -j windows"|"-j clients") cat "$FAKE_WINDOWS" ;;
+  "msg -j windows"|"-j clients"|"-t get_tree -r") cat "$FAKE_WINDOWS" ;;
   *) echo "$*" >> "$FAKE_LOG" ;;
 esac
 `
@@ -23,6 +24,9 @@ func TestCompositor(t *testing.T) {
 	t.Setenv("FAKE_WINDOWS", windows)
 	t.Setenv("FAKE_LOG", log)
 	FindTimeout = 500 * time.Millisecond
+	t.Setenv("SWAYSOCK", "")
+	t.Setenv("HYPRLAND_INSTANCE_SIGNATURE", "")
+	t.Setenv("XDG_RUNTIME_DIR", filepath.Join(tmp, "empty-runtime"))
 	calls := func() []string {
 		raw, err := os.ReadFile(log)
 		if err != nil {
@@ -102,4 +106,44 @@ func TestCompositor(t *testing.T) {
 	eq("hypr full", SizeColumn("Aria Download Manager", "full", true), map[string]any{"by": "hyprland", "maximized": true})
 	os.Remove(log)
 	eq("hypr half", SizeColumn("Aria Download Manager", "half", true)["by"], "")
+
+	os.Unsetenv("HYPRLAND_INSTANCE_SIGNATURE")
+	install(filepath.Join(tmp, "sway-bin"), "swaymsg")
+	t.Setenv("PATH", filepath.Join(tmp, "sway-bin")+":/usr/bin:/bin")
+	t.Setenv("SWAYSOCK", filepath.Join(tmp, "sway.sock"))
+	tree := func(tiled, floating string) string {
+		return `{"type": "root", "id": 1, "nodes": [{"type": "output", "id": 2, "nodes": [
+		{"type": "workspace", "id": 3, "rect": {"x": 0, "y": 30, "width": 1280, "height": 770},
+		 "nodes": [{"type": "con", "id": 5, "nodes": [` + tiled + `]}], "floating_nodes": [` + floating + `]}]}]}`
+	}
+	view := func(id int, typ, name string, focused bool) string {
+		return fmt.Sprintf(`{"type": %q, "id": %d, "pid": 100, "name": %q, "focused": %v, "nodes": [],
+		"rect": {"x": 80, "y": 70, "width": 1120, "height": 720}}`, typ, id, name, focused)
+	}
+	set(tree(view(8, "con", "New download — Aria Download Manager - Chromium", false), ""))
+	eq("sway float", FloatWindow("New download — Aria Download Manager", 640, 700, false), "sway")
+	eq("sway float calls", calls(), []string{"[con_id=8] floating enable, resize set 640 px 700 px, move position center"})
+	set(tree("", view(9, "floating_con", "Aria Download Manager", true)))
+	eq("sway floating ends", FloatWindow("Aria Download Manager", 0, 0, true), "")
+	eq("sway focused", FocusWindow("Aria Download Manager", true), map[string]any{"by": "sway", "found": true, "wasFocused": true})
+	eq("sway fill", ToggleMaximize("Aria Download Manager", true), map[string]any{"by": "sway", "maximized": true})
+	eq("sway fill calls", calls(), []string{"[con_id=9] resize set 1280 px 770 px, move absolute position 0 30, focus"})
+	os.Remove(log)
+	eq("sway restore", ToggleMaximize("Aria Download Manager", true), map[string]any{"by": "sway", "maximized": false})
+	eq("sway restore calls", calls(), []string{"[con_id=9] resize set 1120 px 720 px, move absolute position 80 70"})
+	set(tree(view(10, "con", "Aria Download Manager", false), ""))
+	eq("sway tiled fill", ToggleMaximize("Aria Download Manager", true)["maximized"], true)
+	eq("sway tiled fill calls", calls(), []string{"[con_id=10] floating enable, resize set 1280 px 770 px, move absolute position 0 30, focus"})
+	os.Remove(log)
+	ToggleMaximize("Aria Download Manager", true)
+	eq("sway tiled restore calls", calls(), []string{"[con_id=10] floating disable"})
+	os.Remove(log)
+	eq("sway column", SizeColumn("Aria Download Manager", "two-thirds", true)["by"], "sway")
+	eq("sway column calls", calls(), []string{"[con_id=10] resize set width 67 ppt"})
+	os.Remove(log)
+	eq("sway focus", FocusWindow("Aria Download Manager", true)["wasFocused"], false)
+	eq("sway focus calls", calls(), []string{"[con_id=10] focus"})
+	os.Remove(log)
+	eq("sway resize", ResizeWindow("Aria Download Manager", 900, 500, true), "sway")
+	eq("sway resize calls", calls(), []string{"[con_id=10] resize set 900 px 500 px"})
 }

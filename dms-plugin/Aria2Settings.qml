@@ -496,7 +496,7 @@ PluginSettings {
         Row_ {
             divider: false
             label: "Opens as"
-            description: "Tiled lets niri or Hyprland place the window like any other"
+            description: "Tiled lets niri, Hyprland or sway place the window like any other"
 
             Segmented {
                 color: Theme.surfaceContainer
@@ -510,7 +510,7 @@ PluginSettings {
         Row_ {
             visible: settings.get("windowMode", "floating") === "tiled"
             label: "Column width"
-            description: "How wide its column opens in niri. On Hyprland, only Full applies (the window is maximized)."
+            description: "How wide its column opens in niri (on sway, its share of the screen). On Hyprland, only Full applies (the window is maximized)."
 
             Segmented {
                 color: Theme.surfaceContainer
