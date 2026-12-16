@@ -536,7 +536,8 @@ async function init() {
     if (!ok) event.target.checked = !on;
   });
   $('open-ui').addEventListener('click', () => openManager());
-  $('options').addEventListener('click', () => api.runtime.openOptionsPage());
+  // The extension's settings are a section of the manager page's Settings.
+  $('options').addEventListener('click', () => openManager('#extension'));
 
   // Opening the popup is looking: the finished-download dot on the icon goes.
   api.runtime.sendMessage({ type: 'seen' }).catch(() => {});

@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Aria Download Manager",
-  "version": "1.6.14",
+  "version": "1.6.15",
   "description": "Hand the browser's downloads to your local Aria Download Manager, with the page's cookies, referer and user-agent.",
   "browser_specific_settings": {
     "gecko": {
@@ -33,6 +33,7 @@
   "background": {
     "service_worker": "background.js",
     "scripts": [
+      "lib/defaults.js",
       "lib/common.js",
       "lib/present.js",
       "lib/link.js",
@@ -45,6 +46,7 @@
         "<all_urls>"
       ],
       "js": [
+        "lib/defaults.js",
         "lib/common.js",
         "content.js"
       ],

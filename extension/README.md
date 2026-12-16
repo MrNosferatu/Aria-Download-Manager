@@ -89,7 +89,7 @@ clicks, draws toasts and harvests links for the context menus.
 | `lib/design.css` | the design system every page shares: Material 3 tonal surfaces in OKLCH, `light-dark()` for both colour schemes, and the controls (switch, chips, segmented Simple/Advanced, cards). The DankBar widget draws the same language with the shell's own widgets |
 | `manager/` | the full manager UI, opened from the popup |
 | `popup.html/js` | toolbar popup: live status, quick add, per-site switch, opens the full manager |
-| `options.html/js` | settings page |
+| `options.html/js` | hands the browser's "Extension options" to the manager page (Settings → Browser extension) |
 | `ui.css` | layout for the popup and the settings page (controls come from `lib/design.css`) |
 
 ## Notes

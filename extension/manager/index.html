@@ -61,7 +61,10 @@
     <h2 id="trouble-title"></h2>
     <p id="trouble-text" class="hint"></p>
     <div class="cmdrow" id="trouble-cmdrow"><code id="trouble-cmd"></code><button id="trouble-copy" class="btn btn-sm">Copy</button></div>
-    <button id="trouble-retry" class="btn btn-primary">Try again</button>
+    <div class="row">
+      <button id="trouble-retry" class="btn btn-primary">Try again</button>
+      <button id="trouble-ext" class="btn btn-text">Browser extension settings</button>
+    </div>
   </section>
   <div id="aria2-banner" class="banner err" hidden>
     <div><b>aria2c stopped</b><span id="aria2-why" class="hint"></span></div>
@@ -283,6 +286,108 @@
           </div>
         </section>
 
+        <!-- This browser's extension: how it hands downloads over. Kept in the
+             browser (storage.local), so each browser has its own, and it works
+             while the manager is down (the offline page opens just this card).
+             manager/ext-settings.js; the defaults are lib/defaults.js. -->
+        <section id="set-extension" class="card setcard" data-toc="Browser extension">
+          <div class="card-head">
+            <h2>Browser extension</h2>
+            <label class="setting" for="ext-enabled"><span class="text"><span class="label">Send downloads to Aria</span></span>
+              <span class="switch"><input type="checkbox" id="ext-enabled"><span class="track"><span class="knob"></span></span></span></label>
+          </div>
+          <p class="hint">How this browser hands its downloads to the manager. Kept in this browser, so each
+            browser has its own. Off leaves every download to the browser; the toolbar popup still adds a link by hand.</p>
+          <div class="extgroup">
+            <h3>Downloads</h3>
+            <label class="field" id="ext-dir-row">
+              <span>Save to <small>blank uses the manager's download folder</small></span>
+              <input id="ext-dir" placeholder="Download folder" spellcheck="false">
+            </label>
+            <label class="setting" for="ext-askBeforeDownload">
+              <span class="text"><span class="label">Show a download dialog</span>
+                <span class="hint">Choose the name, folder and connections first; for a torrent, its files and their priorities.</span></span>
+              <span class="switch"><input type="checkbox" id="ext-askBeforeDownload"><span class="track"><span class="knob"></span></span></span>
+            </label>
+            <label class="setting" for="ext-paused">
+              <span class="text"><span class="label">Add new downloads paused</span>
+                <span class="hint">Queue them and start each one yourself.</span></span>
+              <span class="switch"><input type="checkbox" id="ext-paused"><span class="track"><span class="knob"></span></span></span>
+            </label>
+          </div>
+          <div class="extgroup" data-level="advanced">
+            <h3>What gets caught</h3>
+            <label class="setting" for="ext-intercept">
+              <span class="text"><span class="label">Take over the browser's own downloads</span>
+                <span class="hint">Cancel them in the browser and queue them here instead.</span></span>
+              <span class="switch"><input type="checkbox" id="ext-intercept"><span class="track"><span class="knob"></span></span></span>
+            </label>
+            <label class="setting" for="ext-capture">
+              <span class="text"><span class="label">Catch clicks on file links</span>
+                <span class="hint">Links whose type is in the list below, and links marked as downloads by the page.</span></span>
+              <span class="switch"><input type="checkbox" id="ext-capture"><span class="track"><span class="knob"></span></span></span>
+            </label>
+            <label class="setting" for="ext-captureMagnets">
+              <span class="text"><span class="label">Catch torrents</span>
+                <span class="hint">Magnet links and .torrent files. Off leaves them to the browser or your torrent client.</span></span>
+              <span class="switch"><input type="checkbox" id="ext-captureMagnets"><span class="track"><span class="knob"></span></span></span>
+            </label>
+            <label class="setting" for="ext-altClick">
+              <span class="text"><span class="label">Alt+click sends any link</span>
+                <span class="hint">Works even when click catching is off.</span></span>
+              <span class="switch"><input type="checkbox" id="ext-altClick"><span class="track"><span class="knob"></span></span></span>
+            </label>
+            <label class="setting" for="ext-videoSniffer">
+              <span class="text"><span class="label">Show a download button on videos</span>
+                <span class="hint">Watches each tab for video streams and offers the qualities the site publishes.</span></span>
+              <span class="switch"><input type="checkbox" id="ext-videoSniffer"><span class="track"><span class="knob"></span></span></span>
+            </label>
+            <label class="field">
+              <span>Minimum size <small>smaller files stay with the browser; blank sends everything</small></span>
+              <span class="unit-input">
+                <input id="ext-minSize" inputmode="decimal" placeholder="No minimum">
+                <select id="ext-minSizeUnit" aria-label="Unit">
+                  <option value="1024">KiB</option>
+                  <option value="1048576">MiB</option>
+                  <option value="1073741824">GiB</option>
+                </select>
+              </span>
+            </label>
+            <div class="field">
+              <span>File types to catch <small>links ending in these</small></span>
+              <div id="ext-extensions" class="ext-chips" data-placeholder="Add a type, e.g. iso"></div>
+            </div>
+            <div class="field">
+              <span>Leave these sites alone <small>a site covers its subdomains, the page and where the file comes from; the right-click menu still works there</small></span>
+              <div id="ext-blockedHosts" class="ext-chips" data-placeholder="Add a site, e.g. example.com"></div>
+            </div>
+          </div>
+          <div class="extgroup">
+            <h3>Notifications</h3>
+            <label class="setting" for="ext-notify">
+              <span class="text"><span class="label">When a download is sent to Aria</span>
+                <span class="hint">A short message on the page. The toolbar icon animates either way.</span></span>
+              <span class="switch"><input type="checkbox" id="ext-notify"><span class="track"><span class="knob"></span></span></span>
+            </label>
+            <label class="setting" for="ext-notifySystem">
+              <span class="text"><span class="label">Use a system notification when the page can't show it</span>
+                <span class="hint">Mostly downloads taken over from the browser. Needs the switch above; failures are not affected.</span></span>
+              <span class="switch"><input type="checkbox" id="ext-notifySystem"><span class="track"><span class="knob"></span></span></span>
+            </label>
+            <label class="setting" for="ext-notifyErrors">
+              <span class="text"><span class="label">When something fails</span>
+                <span class="hint">A link the manager refused, or a manager that is not running.</span></span>
+              <span class="switch"><input type="checkbox" id="ext-notifyErrors"><span class="track"><span class="knob"></span></span></span>
+            </label>
+            <label class="setting" for="ext-pageToasts" data-level="advanced">
+              <span class="text"><span class="label">On the page rather than as a system notification</span>
+                <span class="hint">Quieter, and it lands where you are looking. Each one carries its button (Open, Let the browser).</span></span>
+              <span class="switch"><input type="checkbox" id="ext-pageToasts"><span class="track"><span class="knob"></span></span></span>
+            </label>
+          </div>
+          <div class="ext-foot"><button type="button" id="ext-back" class="btn btn-text btn-sm">Back to the connection check</button><button type="button" id="ext-reset" class="btn btn-text btn-sm">Reset the extension's settings…</button></div>
+        </section>
+
         <!-- Advanced: the curated groups, then every option aria2 reports. -->
         <div id="options-groups" class="stack" data-level="advanced"></div>
         <details id="options-advanced-wrap" class="card fold" data-level="advanced" data-toc="Every aria2 option" open>
@@ -463,12 +568,14 @@
   </article>
 </template>
 
+<script src="../lib/defaults.js"></script>
 <script src="../lib/present.js"></script>
 <script src="../lib/link.js"></script>
 <script src="../lib/filetree-core.js"></script>
 <script src="../lib/filetree-view.js"></script>
 <script src="../lib/vpn-core.js"></script>
 <script src="option-help.js"></script>
+<script src="ext-settings.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

@@ -257,7 +257,13 @@ const TROUBLE = {
 
 function showTrouble(kind) {
   const t = TROUBLE[kind];
+  const wasOffline = document.body.classList.contains('offline');
   document.body.classList.toggle('offline', !!t);
+  // Back online on Settings: what it skipped while offline loads now.
+  if (!t && wasOffline && document.body.dataset.tab === 'settings') queueMicrotask(() => showTab('settings'));
+  // Offline, Settings shows only the browser extension's card, on request.
+  if (!t) document.body.classList.remove('ext-only');
+  else if (location.hash === '#extension') document.body.classList.add('ext-only');
   $('#trouble').hidden = !t;
   if (!t) return;
   // Last known figures would read as live ones; blank them until state returns.
@@ -2241,7 +2247,7 @@ function setSettingsMode(mode) {
   $('#tab-settings').classList.toggle('mode-advanced', mode === 'advanced');
   for (const btn of $$('#settings-mode [data-mode]')) btn.setAttribute('aria-pressed', String(btn.dataset.mode === mode));
   buildToc();
-  if (S.state) loadGlobalOptions();
+  if (S.state && !document.body.classList.contains('offline')) loadGlobalOptions();
 }
 
 async function loadGlobalOptions() {
@@ -2342,6 +2348,7 @@ function settingsChanged() {
   }
   if (S.routingDirty) changes.push('Folders & sorting');
   if (S.vpnDirty) changes.push('VPN');
+  changes.push(...ExtSettings.changes());
   const n = changes.length;
   $('#settings-savebar').hidden = n === 0;
   $('#settings-dirty').textContent = n === 1
@@ -2351,6 +2358,8 @@ function settingsChanged() {
 }
 
 async function discardSettings() {
+  ExtSettings.discard();
+  if (document.body.classList.contains('offline')) { settingsChanged(); return; }
   S.routingDirty = false;
   S.vpnDirty = false;
   await loadRouting();
@@ -2429,6 +2438,8 @@ function applyOptionFilter() {
     group.style.display = anyVisible ? '' : 'none';
   }
   const said = (el) => `${el.textContent} ${$$('input, select', el).map((f) => f.value).join(' ')}`.toLowerCase();
+  // The extension's card: by any word in it, its settings' names included.
+  for (const card of $$('#set-extension')) card.style.display = !needle || said(card).includes(needle) ? '' : 'none';
   for (const card of $$('#set-basics, #set-folders, #set-vpn, #set-proc, #set-log')) {
     const optionShown = $$('.optfield', card).some((f) => f.style.display !== 'none' && f.offsetParent !== null);
     const ownWords = said(card.querySelector('.card-head') || card) + ' ' + $$('.hint, .chip, .route-head', card).map(said).join(' ');
@@ -2456,10 +2467,25 @@ async function saveGlobalOptions() {
     const value = read();
     if (!sameOptionValue(value, original)) options[key] = value;
   }
+  // The browser extension's card is kept in the browser: saved first, and
+  // the only one that can be while the manager is down.
+  const extChanged = ExtSettings.changes().length > 0;
+  if (extChanged) {
+    try {
+      await ExtSettings.save();
+    } catch (err) {
+      toast(err.message, 'error');
+      return;
+    }
+  }
   // One Save button for the page, so the folder and VPN cards go with it.
   const cardsChanged = S.routingDirty || S.vpnDirty;
   if (!Object.keys(options).length) {
-    if (!cardsChanged) { toast('Nothing changed'); return; }
+    if (!cardsChanged) {
+      if (extChanged) toast('Saved', 'ok'); else toast('Nothing changed');
+      settingsChanged();
+      return;
+    }
     try {
       await saveRouting();
       await saveVpn();
@@ -4172,7 +4198,9 @@ function showTab(name) {
   $$('.rail [data-filter]').forEach((t) => t.classList.toggle('active', name === 'downloads' && t.dataset.filter === S.filter));
   document.body.dataset.tab = name;
   $$('.tabpane').forEach((p) => p.classList.toggle('active', p.id === `tab-${name}`));
-  if (name === 'settings') { loadGlobalOptions(); loadRouting(); loadVpn(); loadPhoneSettings(); renderPhones(); }
+  // Offline only the browser extension's card shows: nothing to ask the manager.
+  const online = !document.body.classList.contains('offline');
+  if (name === 'settings' && online) { loadGlobalOptions(); loadRouting(); loadVpn(); loadPhoneSettings(); renderPhones(); }
   if (name === 'rules') loadRules();
 }
 
@@ -4237,6 +4265,12 @@ function init() {
   WIDE.addEventListener('change', () => {
     if (S.paneGid && !WIDE.matches) { const gid = S.paneGid; S.paneGid = ''; renderPane(); toggleDetail(gid); }
     for (const gid of [...S.expanded]) if (WIDE.matches) { toggleDetail(gid); toggleDetail(gid); }
+  });
+  $('#trouble-ext').hidden = !ExtSettings.available;
+  $('#trouble-ext').addEventListener('click', revealExtension);
+  $('#ext-back')?.addEventListener('click', () => {
+    document.body.classList.remove('ext-only');
+    history.replaceState(null, '', location.pathname);
   });
   $('#trouble-retry').addEventListener('click', () => {
     api('/api/state').then(applyState).catch((err) => toast(err.message, 'error'));
@@ -4400,9 +4434,14 @@ function init() {
   ext?.runtime?.sendMessage?.({ type: 'seen' })?.catch?.(() => {});
 
   // The popup's "Open log" lands here with #log, its torrent button with #add.
+  ExtSettings.init(settingsChanged).catch(() => {});
   if (location.hash === '#log') revealLog();
+  else if (location.hash === '#extension') revealExtension();
   else if (location.hash === '#rules' || location.hash === '#settings') switchTab(location.hash.slice(1));
   else switchTab('downloads');
+  // The toolbar popup's Settings and the old options page land on #extension,
+  // also in a manager page that is already open.
+  window.addEventListener('hashchange', () => { if (location.hash === '#extension') revealExtension(); });
   // The popup's torrent button, on Firefox: pick the file here, in a tab.
   // An open manager only sees the hash change, so listen for that too.
   const addFromHash = () => {
@@ -4417,6 +4456,36 @@ function init() {
 }
 
 //: Settings, Advanced, scrolled to the event log.
+//: Settings → Browser extension; offline, that card alone.
+function revealExtension() {
+  if (!$('#set-extension')) { switchTab('settings'); return; }
+  // Offline the card is all there is: shown from the top, with the header.
+  if (document.body.classList.contains('offline')) {
+    document.body.classList.add('ext-only');
+    switchTab('settings', () => scrollTo(0, 0));
+    return;
+  }
+  switchTab('settings', () => holdInView($('#set-extension')));
+}
+
+/* Scrolls to a settings card and keeps it there while the cards above it
+   fill in (they load from the manager after the tab opens), until the page
+   settles or the reader scrolls themselves. */
+function holdInView(card) {
+  const body = $('#tab-settings .settings-body');
+  const put = () => card.scrollIntoView({ block: 'start' });
+  let watch = null;
+  const stop = () => {
+    watch?.disconnect();
+    for (const ev of ['wheel', 'keydown', 'touchstart', 'mousedown']) removeEventListener(ev, stop, true);
+  };
+  for (const ev of ['wheel', 'keydown', 'touchstart', 'mousedown']) addEventListener(ev, stop, true);
+  watch = new ResizeObserver(put);
+  watch.observe(body);
+  put();
+  setTimeout(stop, 3000);
+}
+
 function revealLog() {
   switchTab('settings');
   if (S.settingsMode !== 'advanced') setSettingsMode('advanced');

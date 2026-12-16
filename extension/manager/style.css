@@ -808,3 +808,29 @@ body:has(#bulk-bar:not([hidden])) .dl .dl-main { cursor: pointer; }
 body.resizing, body:has(.pane-grip.dragging) { cursor: col-resize; user-select: none; }
 
 @keyframes meta-sweep { from { transform: translateX(-100%); } to { transform: translateX(333.4%); } }
+
+/* ------------------------------------------- settings: browser extension */
+.extgroup { display: flex; flex-direction: column; gap: 2px; padding: 4px 0 8px; }
+.extgroup[data-level="advanced"] { display: none; }
+.mode-advanced .extgroup[data-level="advanced"] { display: flex; }
+.extgroup > h3 { padding: 10px 0 2px; font-size: var(--fs-sm); text-transform: uppercase; letter-spacing: .06em; color: var(--on-surface-var); }
+.ext-chips {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px; flex: 1;
+  padding: 6px; border-radius: var(--r-sm); background: var(--surface-mid);
+  & .chip.removable { height: 26px; padding: 0 2px 0 10px; cursor: default; color: var(--on-surface); background: var(--surface-highest); border-color: transparent; font-family: var(--mono); font-size: var(--fs-xs); }
+  & .chip .x { border: 0; background: none; color: var(--on-surface-var); cursor: pointer; width: 20px; height: 20px; border-radius: 50%; font-size: 14px; line-height: 1; }
+  & .chip .x:hover { background: color-mix(in oklch, var(--on-surface) 10%, transparent); color: var(--on-surface); }
+  & .chip-input { flex: 1; min-width: 14ch; height: 26px; padding: 0 8px; font-size: var(--fs-xs); background: none; border: 0; }
+  & .chip-input:focus { box-shadow: none; }
+}
+.ext-foot { display: flex; justify-content: flex-end; gap: 8px; padding-top: 6px; }
+#ext-back { display: none; margin-right: auto; }
+.trouble-page .row { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; }
+/* Offline, the extension's card can still be edited: it is kept in the browser. */
+body.offline.ext-only #trouble { display: none !important; }
+body.offline.ext-only #tab-settings { display: flex !important; }
+body.offline.ext-only #tab-settings .settings-body > :not(#set-extension),
+body.offline.ext-only #settings-toc, body.offline.ext-only #opt-search,
+body.offline.ext-only #tab-settings .search, body.offline.ext-only #btn-opt-reload { display: none !important; }
+body.offline.ext-only #tab-settings .settings-grid { grid-template-columns: minmax(0, 1fr); }
+body.offline.ext-only #ext-back { display: inline-flex; }
