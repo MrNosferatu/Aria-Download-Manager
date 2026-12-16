@@ -1892,7 +1892,7 @@ Item {
                             StyledText {
                                 width: parent.width
                                 wrapMode: Text.WordWrap
-                                text: "Checks every finished download this computer sent, and copies the files not here."
+                                text: "Finds finished downloads and files not on this computer."
                                 font.pixelSize: Theme.fontSizeSmall - 1
                                 color: Theme.surfaceVariantText
                             }
