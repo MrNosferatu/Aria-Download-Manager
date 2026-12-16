@@ -321,7 +321,100 @@ func Install(socketPath, stateDir, exe string) ([]string, error) {
 	if p, err := exec.LookPath("update-desktop-database"); err == nil {
 		_ = exec.Command(p, filepath.Dir(entry)).Run()
 	}
+	// File managers find a handler through update-desktop-database's index,
+	// which many systems lack (desktop-file-utils not installed): list it in
+	// mimeapps.list too, so "Open with" offers it either way. A default the
+	// user already chose is left alone.
+	list := MimeAppsList()
+	if err := Associate(list, DesktopID, MIMETypes); err != nil {
+		return report, err
+	}
+	report = append(report, "associated "+list)
 	return report, nil
+}
+
+// MimeAppsList is $XDG_CONFIG_HOME/mimeapps.list.
+func MimeAppsList() string {
+	base := os.Getenv("XDG_CONFIG_HOME")
+	if base == "" {
+		base = config.Expand("~/.config")
+	}
+	return filepath.Join(base, "mimeapps.list")
+}
+
+// Associate puts id first under [Added Associations] for each type in the
+// mimeapps.list at path, keeping every other line as it was.
+func Associate(path, id string, types []string) error {
+	raw, err := os.ReadFile(path)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	lines := strings.Split(strings.TrimRight(string(raw), "\n"), "\n")
+	if len(raw) == 0 {
+		lines = nil
+	}
+	const group = "[Added Associations]"
+	start, end := -1, len(lines)
+	for i, l := range lines {
+		t := strings.TrimSpace(l)
+		if t == group {
+			start = i
+		} else if start >= 0 && i > start && strings.HasPrefix(t, "[") {
+			end = i
+			break
+		}
+	}
+	if start < 0 {
+		if len(lines) > 0 && strings.TrimSpace(lines[len(lines)-1]) != "" {
+			lines = append(lines, "")
+		}
+		lines = append(lines, group)
+		start, end = len(lines)-1, len(lines)
+	}
+	done := map[string]bool{}
+	for i := start + 1; i < end; i++ {
+		key, value, ok := strings.Cut(lines[i], "=")
+		key = strings.TrimSpace(key)
+		if !ok || !contains(types, key) {
+			continue
+		}
+		ids := []string{id}
+		for _, x := range strings.Split(value, ";") {
+			if x = strings.TrimSpace(x); x != "" && x != id {
+				ids = append(ids, x)
+			}
+		}
+		lines[i] = key + "=" + strings.Join(ids, ";") + ";"
+		done[key] = true
+	}
+	// New lines go after the group's last entry, before any blank lines.
+	for end > start+1 && strings.TrimSpace(lines[end-1]) == "" {
+		end--
+	}
+	var add []string
+	for _, t := range types {
+		if !done[t] {
+			add = append(add, t+"="+id+";")
+		}
+	}
+	lines = append(lines[:end], append(add, lines[end:]...)...)
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, []byte(strings.Join(lines, "\n")+"\n"), 0o644); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
+}
+
+func contains(l []string, s string) bool {
+	for _, x := range l {
+		if x == s {
+			return true
+		}
+	}
+	return false
 }
 
 // Main is the `open` subcommand.
