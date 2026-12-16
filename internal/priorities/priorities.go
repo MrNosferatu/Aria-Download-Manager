@@ -271,15 +271,9 @@ func (p *FilePriorities) seedingOptions(entry map[string]any, waiting bool) map[
 	if dOnly {
 		return modes.DownloadOnlyOptions()
 	}
-	configured := pyx.M(p.cfg.Get("aria2.options"))
-	st, sr := modes.NoSeedTime, "1.0"
-	if pyx.Truthy(configured["seed-time"]) {
-		st = pyx.Str(configured["seed-time"])
-	}
-	if pyx.Truthy(configured["seed-ratio"]) {
-		sr = pyx.Str(configured["seed-ratio"])
-	}
-	return map[string]any{"seed-time": st, "seed-ratio": sr}
+	configured := p.cfg.View().Aria2
+	return map[string]any{"seed-time": configured.Opt("seed-time", modes.NoSeedTime),
+		"seed-ratio": configured.Opt("seed-ratio", "1.0")}
 }
 
 // Enforce brings aria2's selection and seeding options in line with the plan.

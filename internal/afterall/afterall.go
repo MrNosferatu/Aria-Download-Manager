@@ -63,7 +63,7 @@ func New(cfg *config.Config, store *state.Store, finisher Busy, onEvent func(str
 	return &AfterAll{cfg: cfg, store: store, finisher: finisher, onEvent: onEvent}
 }
 
-func (a *AfterAll) countdown() float64 { return a.cfg.Float("finish.countdown_seconds", 60) }
+func (a *AfterAll) countdown() float64 { return a.cfg.View().Finish.CountdownSeconds }
 
 // Command for an action.
 func (a *AfterAll) Command(action string) []string {
@@ -71,15 +71,10 @@ func (a *AfterAll) Command(action string) []string {
 	if action != "shutdown" {
 		def = []string{"systemctl", "suspend"}
 	}
-	l := pyx.L(a.cfg.GetOr("finish."+action+"_command", nil))
-	if len(l) == 0 {
-		return def
+	if l := a.cfg.View().Finish.Commands[action]; len(l) > 0 {
+		return append([]string{}, l...)
 	}
-	out := make([]string, len(l))
-	for i, v := range l {
-		out[i] = pyx.Str(v)
-	}
-	return out
+	return def
 }
 
 // Status for the snapshot.

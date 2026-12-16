@@ -69,7 +69,7 @@ func (s *Supervisor) event(level, msg string, extra map[string]any) {
 }
 
 // Managed is aria2.managed.
-func (s *Supervisor) Managed() bool { return s.cfg.Bool("aria2.managed", true) }
+func (s *Supervisor) Managed() bool { return s.cfg.View().Aria2.Managed }
 
 // Version of the aria2c talked to.
 func (s *Supervisor) Version() string { s.mu.Lock(); defer s.mu.Unlock(); return s.version }
@@ -122,13 +122,13 @@ func (s *Supervisor) Status() map[string]any {
 		"uptime":       uptime,
 		"restarts":     s.restarts,
 		"last_error":   s.lastError,
-		"log_file":     s.cfg.Get("aria2.log_file"),
-		"session_file": s.cfg.Get("aria2.session_file"),
+		"log_file":     s.cfg.View().Aria2.LogFile,
+		"session_file": s.cfg.View().Aria2.SessionFile,
 	}
 }
 
 func (s *Supervisor) binary() (string, error) {
-	bin := s.cfg.Str("aria2.binary", "aria2c")
+	bin := s.cfg.View().Aria2.Binary
 	if p, err := exec.LookPath(bin); err == nil {
 		return p, nil
 	}
@@ -141,24 +141,21 @@ func (s *Supervisor) binary() (string, error) {
 
 // BuildArgv is the aria2c command line.
 func (s *Supervisor) BuildArgv() ([]string, error) {
-	rpc := pyx.M(s.cfg.Get("aria2.rpc"))
-	session := config.Expand(s.cfg.Str("aria2.session_file", ""))
-	logFile := config.Expand(s.cfg.Str("aria2.log_file", ""))
+	view := s.cfg.View()
+	session := config.Expand(view.Aria2.SessionFile)
+	logFile := config.Expand(view.Aria2.LogFile)
 	_ = os.MkdirAll(filepath.Dir(session), 0o755)
 	_ = os.MkdirAll(filepath.Dir(logFile), 0o755)
 	bin, err := s.binary()
 	if err != nil {
 		return nil, err
 	}
-	host := pyx.StrOr(rpc["host"], "127.0.0.1")
+	host := view.Aria2.Host
 	listenAll := "false"
 	if host != "127.0.0.1" && host != "localhost" {
 		listenAll = "true"
 	}
-	port := pyx.IntOr(rpc["port"], 6800)
-	if _, has := rpc["port"]; !has {
-		port = 6800
-	}
+	port := view.Aria2.Port
 	argv := []string{
 		bin,
 		"--enable-rpc=true",
@@ -172,13 +169,13 @@ func (s *Supervisor) BuildArgv() ([]string, error) {
 		"--daemon=false",
 		"--quiet=false",
 	}
-	if pyx.Truthy(rpc["secret"]) {
-		argv = append(argv, "--rpc-secret="+pyx.Str(rpc["secret"]))
+	if view.Aria2.Secret != "" {
+		argv = append(argv, "--rpc-secret="+view.Aria2.Secret)
 	}
 	if st, err := os.Stat(session); err == nil && st.Mode().IsRegular() && st.Size() > 0 {
 		argv = append(argv, "--input-file="+session)
 	}
-	options := pyx.M(s.cfg.Get("aria2.options"))
+	options := pyx.CopyMap(view.Aria2.Options)
 	keys := optionOrder(options)
 	set := func(key, value string) {
 		if _, ok := options[key]; !ok {
@@ -186,7 +183,7 @@ func (s *Supervisor) BuildArgv() ([]string, error) {
 		}
 		options[key] = value
 	}
-	if pyx.Truthy(s.cfg.Get("torrent.download_only")) {
+	if view.Torrent.DownloadOnly {
 		// Download-only torrents: hold uploads at the floor from the start.
 		set("max-overall-upload-limit", limits.UploadFloor)
 	}
@@ -206,9 +203,7 @@ func (s *Supervisor) BuildArgv() ([]string, error) {
 	if dir := options["dir"]; pyx.Truthy(dir) {
 		_ = os.MkdirAll(pyx.Str(dir), 0o755)
 	}
-	for _, a := range pyx.L(s.cfg.Get("aria2.extra_args")) {
-		argv = append(argv, pyx.Str(a))
-	}
+	argv = append(argv, view.Aria2.ExtraArgs...)
 	return argv, nil
 }
 
@@ -226,8 +221,8 @@ func optionOrder(m map[string]any) []string {
 // requireSession demands that it references our session file too, which
 // proves it is one of ours rather than someone else's aria2c.
 func (s *Supervisor) FindOnPort(requireSession bool) int {
-	port := s.cfg.Int("aria2.rpc.port", 6800)
-	session := s.cfg.Str("aria2.session_file", "")
+	port := s.cfg.View().Aria2.Port
+	session := s.cfg.View().Aria2.SessionFile
 	needle := fmt.Sprintf("--rpc-listen-port=%d", port)
 	entries, err := os.ReadDir("/proc")
 	if err != nil {
@@ -319,7 +314,7 @@ func (s *Supervisor) reclaim(pid int) bool {
 }
 
 func (s *Supervisor) startupTimeout() time.Duration {
-	return time.Duration(s.cfg.Float("aria2.startup_timeout", 20.0) * float64(time.Second))
+	return time.Duration(s.cfg.View().Aria2.StartupTimeout * float64(time.Second))
 }
 
 // Start adopts, reclaims or spawns aria2c and waits for its RPC.
@@ -338,7 +333,7 @@ func (s *Supervisor) Start() error {
 		s.event("info", "Attached to external aria2c "+v, nil)
 		return nil
 	}
-	port := pyx.Str(s.cfg.Get("aria2.rpc.port"))
+	port := s.cfg.View().Aria2.PortText
 	switch s.inspectPort(5 * time.Second) {
 	case "ours":
 		// An aria2c from a previous run still talks to us: adopt it,
@@ -484,7 +479,7 @@ func (s *Supervisor) waitReady(timeout time.Duration) error {
 		s.mu.Unlock()
 		if exited {
 			return &SupervisorError{fmt.Sprintf("aria2c exited during startup (code %d). Check %s",
-				code, s.cfg.Str("aria2.log_file", ""))}
+				code, s.cfg.View().Aria2.LogFile)}
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), s.rpc.Timeout)
 		info, err := s.rpc.GetVersion(ctx)
@@ -567,7 +562,7 @@ func (s *Supervisor) monitor(ctx context.Context) {
 		msg := s.lastError
 		s.mu.Unlock()
 		s.event("error", msg, nil)
-		if !s.cfg.Bool("aria2.restart_on_exit", true) {
+		if !s.cfg.View().Aria2.RestartOnExit {
 			return
 		}
 		s.mu.Lock()
@@ -641,7 +636,7 @@ func (s *Supervisor) Stop() {
 	}
 	save := func(ctx context.Context) error { _, err := s.rpc.SaveSession(ctx); return err }
 	shutdown := func(ctx context.Context) error { _, err := s.rpc.Shutdown(ctx, false); return err }
-	if !s.cfg.Bool("aria2.stop_on_exit", true) {
+	if !s.cfg.View().Aria2.StopOnExit {
 		// Leave it downloading; the next run adopts it via the stored secret.
 		s.event("info", "Leaving aria2c running (aria2.stop_on_exit is false)", nil)
 		_ = s.quietCall(save)

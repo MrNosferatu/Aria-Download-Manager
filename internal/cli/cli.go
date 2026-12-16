@@ -18,7 +18,6 @@ import (
 	"github.com/MrNosferatu/Aria-Download-Manager/internal/aria2"
 	"github.com/MrNosferatu/Aria-Download-Manager/internal/config"
 	"github.com/MrNosferatu/Aria-Download-Manager/internal/ipc"
-	"github.com/MrNosferatu/Aria-Download-Manager/internal/pyx"
 )
 
 type multi []string
@@ -100,8 +99,7 @@ func run(argv []string) int {
 	case *installApp || *uninstallApp:
 		return appEntries(*uninstallApp, !*noAutostart)
 	case *printArgv:
-		rpc := pyx.M(cfg.Get("aria2.rpc"))
-		client := aria2.New(pyx.Str(rpc["host"]), int(pyx.IntOr(rpc["port"], 6800)), "", 0)
+		client := aria2.New(cfg.View().Aria2.Host, int(cfg.View().Aria2.Port), "", 0)
 		sup := aria2.NewSupervisor(cfg, client, nil)
 		args, err := sup.BuildArgv()
 		if err != nil {

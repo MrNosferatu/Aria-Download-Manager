@@ -128,7 +128,7 @@ func New(cfg *config.Config, rpc *aria2.Client, store *state.Store) *Engine {
 }
 
 // Enabled is rules_enabled.
-func (e *Engine) Enabled() bool { return e.cfg.Bool("rules_enabled", true) }
+func (e *Engine) Enabled() bool { return e.cfg.View().RulesEnabled }
 
 // ActiveRules are the enabled, named rules.
 func (e *Engine) ActiveRules() []map[string]any {
@@ -236,7 +236,7 @@ func num(v any) float64 { return pyx.FloatOr(orZero(v), 0) }
 func (e *Engine) SpeedSource(when map[string]any) string {
 	src := when["speed_source"]
 	if !pyx.Truthy(src) {
-		src = e.cfg.GetOr("rules_speed_source", nil)
+		src = e.cfg.View().RulesSpeedSource
 	}
 	s := "hybrid"
 	if pyx.Truthy(src) {

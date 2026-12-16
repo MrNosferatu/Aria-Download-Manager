@@ -129,11 +129,11 @@ func New(cfg *config.Config, rpc *aria2.Client, onEvent func(level, msg string, 
 }
 
 // Enabled is routing.enabled.
-func (r *Router) Enabled() bool { return r.cfg.Bool("routing.enabled", false) }
+func (r *Router) Enabled() bool { return r.cfg.View().Routing.Enabled }
 
 // Folders per category.
 func (r *Router) Folders() map[string]any {
-	saved := pyx.M(r.cfg.GetOr("routing.folders", nil))
+	saved := r.cfg.View().Routing.Folders
 	out := map[string]any{}
 	for _, k := range Categories {
 		v, ok := saved[k]
@@ -154,7 +154,7 @@ func cleanExt(v any) string {
 
 // Extensions per category.
 func (r *Router) Extensions() map[string][]string {
-	saved := pyx.M(r.cfg.GetOr("routing.extensions", nil))
+	saved := r.cfg.View().Routing.Extensions
 	out := map[string][]string{}
 	for _, k := range extOrder {
 		var listed []any
@@ -233,8 +233,8 @@ func (r *Router) Save(enabled *bool, folders map[string]string, extensions map[s
 
 // BaseDir is aria2's download folder.
 func (r *Router) BaseDir() string {
-	if d := pyx.M(r.cfg.Get("aria2.options"))["dir"]; pyx.Truthy(d) {
-		return pyx.Str(d)
+	if d := r.cfg.View().Aria2.Dir(); d != "" {
+		return d
 	}
 	return filepath.Join(config.Expand("~"), "Downloads")
 }

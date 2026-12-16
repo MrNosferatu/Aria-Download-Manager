@@ -86,12 +86,12 @@ func extra(fn func() map[string]any) func() (any, error) {
 func New(cfg *config.Config) *App {
 	a := &App{Cfg: cfg, Store: state.NewStore(500), Router: &web.Router{},
 		clearedMetadata: map[string]bool{}, sniffed: map[string]bool{}}
-	a.RPC = aria2.New(cfg.Str("aria2.rpc.host", "127.0.0.1"), int(cfg.Int("aria2.rpc.port", 6800)),
-		cfg.Str("aria2.rpc.secret", ""), 30*time.Second)
+	view := cfg.View()
+	a.RPC = aria2.New(view.Aria2.Host, int(view.Aria2.Port), view.Aria2.Secret, 30*time.Second)
 	a.Supervisor = aria2.NewSupervisor(cfg, a.RPC, a.Event)
 	a.Rules = rules.New(cfg, a.RPC, a.Store)
 	a.Poller = state.NewPoller(a.RPC, a.Store, a.Supervisor, a.Rules,
-		cfg.Float("poll_interval", 1.0), cfg.Float("poll_interval_idle", 5.0))
+		cfg.View().PollInterval, cfg.View().PollIntervalIdle)
 	a.DownloadOnly = modes.NewDownloadOnly(cfg, a.RPC, a.Event)
 	a.Sorting = routing.New(cfg, a.RPC, a.Event)
 	a.Finisher = finishing.New(a.Event)
@@ -142,11 +142,7 @@ func New(cfg *config.Config) *App {
 	a.Poller.AddObserver(a.Timeline.Observe)
 	a.Poller.AddObserver(a.History.Observe)
 	a.Poller.AddObserver(func(*state.Snapshot) { a.enrichHistorySoon() })
-	maxPar := cfg.GetOr("media.max_parallel", int64(2))
-	if !pyx.Truthy(maxPar) {
-		maxPar = int64(2)
-	}
-	a.Media = media.NewJobs(media.EventFunc(a.Event), int(pyx.IntOr(maxPar, 2)), 30)
+	a.Media = media.NewJobs(media.EventFunc(a.Event), cfg.View().MediaMaxParallel, 30)
 	a.Poller.AddExtra("media", extra(a.Media.PublicState))
 	a.Poller.AddExtra("vpn", extra(a.Vpn.Status))
 	a.Poller.AddExtra("finishing", func() (any, error) { return a.Finisher.PublicState(), nil })
@@ -170,7 +166,7 @@ func aria2View(fn func(*state.Snapshot)) func(*state.Snapshot) {
 func (a *App) keepExisting(options map[string]any) map[string]any {
 	resume, ok := options["continue"]
 	if !ok {
-		resume = a.Cfg.GetOr("aria2.options.continue", "false")
+		resume = a.Cfg.View().Aria2.Opt("continue", "false")
 	}
 	name := ""
 	if pyx.Truthy(options["out"]) {
@@ -182,8 +178,8 @@ func (a *App) keepExisting(options map[string]any) map[string]any {
 	folder := ""
 	if pyx.Truthy(options["dir"]) {
 		folder = pyx.Str(options["dir"])
-	} else if d := a.Cfg.Get("aria2.options.dir"); pyx.Truthy(d) {
-		folder = pyx.Str(d)
+	} else {
+		folder = a.Cfg.View().Aria2.Dir()
 	}
 	p := filepath.Join(expandUser(folder), name)
 	if exists(p) && !exists(p+".aria2") {

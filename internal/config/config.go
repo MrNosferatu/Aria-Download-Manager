@@ -234,13 +234,14 @@ var TorrentQueueKeys = map[string]string{
 }
 
 // Config is the mutable config backed by a YAML file. Data is guarded by mu:
-// read it through Get, change it through Update.
+// read it through View (or Get), change it through Update.
 type Config struct {
 	Path          string
 	mu            sync.RWMutex
 	saveMu        sync.Mutex
 	user          map[string]any
 	data          map[string]any
+	view          *View // built on demand; nil after any change
 	RuntimeSecret string
 }
 
@@ -275,6 +276,7 @@ func (c *Config) Load() error {
 	c.mu.Lock()
 	c.user = user
 	c.data = pyx.DeepMerge(Defaults(), user)
+	c.view = nil
 	c.mu.Unlock()
 	c.postLoad()
 	return nil
@@ -381,6 +383,7 @@ func (c *Config) postLoad() {
 		}
 	}
 	aria2["options"] = clean
+	c.view = nil
 	c.mu.Unlock()
 	if needSave {
 		_ = c.Save() // a read-only config is not fatal
@@ -577,55 +580,12 @@ func (c *Config) Get(dotted string) any {
 	return pyx.DeepCopy(v)
 }
 
-// GetOr is Get with a default for a missing key (a present null stays nil).
-func (c *Config) GetOr(dotted string, def any) any {
-	c.mu.RLock()
-	defer c.mu.RUnlock()
-	v, ok := pyx.Get(c.data, dotted)
-	if !ok {
-		return def
-	}
-	return pyx.DeepCopy(v)
-}
-
-// Has reports whether a dotted key exists.
-func (c *Config) Has(dotted string) bool {
-	c.mu.RLock()
-	defer c.mu.RUnlock()
-	_, ok := pyx.Get(c.data, dotted)
-	return ok
-}
-
-// Str, Bool, Float, Int: typed reads with defaults, Python semantics.
-func (c *Config) Str(dotted, def string) string {
-	v := c.GetOr(dotted, nil)
-	if v == nil {
-		return def
-	}
-	return pyx.Str(v)
-}
-
-// Bool is bool(cfg.get(key, def)).
-func (c *Config) Bool(dotted string, def bool) bool {
-	v := c.GetOr(dotted, def)
-	return pyx.Truthy(v)
-}
-
-// Float is float(cfg.get(key, def)).
-func (c *Config) Float(dotted string, def float64) float64 {
-	return pyx.FloatOr(c.GetOr(dotted, def), def)
-}
-
-// Int is int(cfg.get(key, def)).
-func (c *Config) Int(dotted string, def int64) int64 {
-	return pyx.IntOr(c.GetOr(dotted, def), def)
-}
-
 // Update runs fn with the live data and the user's own (saved) subset,
 // under the lock. fn must not call other Config methods.
 func (c *Config) Update(fn func(data, user map[string]any)) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.view = nil
 	fn(c.data, c.user)
 }
 
@@ -668,6 +628,7 @@ func (c *Config) Public() map[string]any {
 func (c *Config) SetSaved(section string, values map[string]any) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.view = nil
 	for _, holder := range []map[string]any{c.data, c.user} {
 		sec := Section(holder, section)
 		for k, v := range values {
@@ -680,5 +641,6 @@ func (c *Config) SetSaved(section string, values map[string]any) {
 func (c *Config) SetRules(rules []any) {
 	c.mu.Lock()
 	c.data["rules"] = rules
+	c.view = nil
 	c.mu.Unlock()
 }

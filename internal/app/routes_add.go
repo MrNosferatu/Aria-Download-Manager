@@ -239,10 +239,7 @@ func (a *App) routeTarget(target *string) string {
 		}
 		return *target
 	}
-	def := ""
-	if sec, ok := a.Cfg.Get("remote").(map[string]any); ok && pyx.Truthy(sec["send_to"]) {
-		def = strings.TrimSpace(pyx.Str(sec["send_to"]))
-	}
+	def := a.Cfg.View().Remote.SendTo
 	if def == "" {
 		return ""
 	}
@@ -643,7 +640,7 @@ func (a *App) mediaDownload(ctx context.Context, m *mediaReq) (any, error) {
 	}
 	directory := deref(m.dir)
 	if directory == "" {
-		directory = pyx.Str(pyx.Stringify(a.Cfg.GetOr("aria2.options.dir", "")))
+		directory = a.Cfg.View().Aria2.Dir()
 	}
 	if directory == "" {
 		directory = filepath.Join(homeDir(), "Downloads")
@@ -921,7 +918,7 @@ func (a *App) ownedPaths(ctx context.Context, gid string) ([]string, []string, e
 	} else if !isAria(err) {
 		return nil, nil, err
 	}
-	if g := pyx.Str(pyx.Stringify(a.Cfg.GetOr("aria2.options.dir", ""))); g != "" {
+	if g := a.Cfg.View().Aria2.Dir(); g != "" {
 		roots = append(roots, g)
 	}
 	return paths, roots, nil

@@ -219,7 +219,7 @@ var remoteSettings = []struct {
 }{{"auto_copy", true}, {"copy_dir", false}, {"folder", false}, {"send_to", false}, {"relay", false}, {"relay_token", false}}
 
 func (a *App) remoteSettingsView() map[string]any {
-	sec, _ := a.Cfg.Get("remote").(map[string]any)
+	sec := a.Cfg.View().Remote.Saved
 	out := map[string]any{}
 	for _, s := range remoteSettings {
 		out[s.key] = sec[s.key]
@@ -1083,7 +1083,7 @@ func (a *App) routesMore(r *web.Router) {
 			running = false
 		}
 		return map[string]any{"ok": true, "name": "Aria Download Manager", "version": Version,
-			"aria2": running, "torrentEngine": engine, "defaultDir": a.Cfg.Get("aria2.options.dir"),
+			"aria2": running, "torrentEngine": engine, "defaultDir": a.Cfg.View().Aria2.Options["dir"],
 			"socket": a.IPC.Path}, nil
 	})
 	r.POST("/api/intake/probe", func(ctx context.Context, req *web.Request) (any, error) {
@@ -1260,7 +1260,7 @@ func (a *App) routesMore(r *web.Router) {
 		if err != nil {
 			return nil, err
 		}
-		if !a.Cfg.Bool("desktop.float_windows", true) {
+		if !a.Cfg.View().FloatWindows {
 			return ok(map[string]any{"floated": ""}), nil
 		}
 		return ok(map[string]any{"floated": compositor.FloatWindow(f.title, f.width, f.height, f.exact)}), nil

@@ -50,11 +50,11 @@ type Supervisor struct {
 }
 
 // Managed is qbittorrent.managed.
-func (s *Supervisor) Managed() bool { return s.cfg.Bool("qbittorrent.managed", true) }
+func (s *Supervisor) Managed() bool { return s.cfg.View().QBit.Managed }
 
 // Binary is qbittorrent-nox's path, or "".
 func (s *Supervisor) Binary() string {
-	name := s.cfg.Str("qbittorrent.binary", "qbittorrent-nox")
+	name := s.cfg.View().QBit.Binary
 	if p, err := exec.LookPath(name); err == nil {
 		return p
 	}
@@ -66,7 +66,7 @@ func (s *Supervisor) Binary() string {
 
 // Wanted: should torrents go to qBittorrent at all?
 func (s *Supervisor) Wanted() bool {
-	engine := strings.ToLower(s.cfg.Str("torrent.engine", "auto"))
+	engine := strings.ToLower(s.cfg.View().Torrent.Engine)
 	if engine == "aria2" {
 		return false
 	}
@@ -77,7 +77,7 @@ func (s *Supervisor) Wanted() bool {
 }
 
 // Profile folder.
-func (s *Supervisor) Profile() string { return config.Expand(s.cfg.Str("qbittorrent.profile", "")) }
+func (s *Supervisor) Profile() string { return config.Expand(s.cfg.View().QBit.Profile) }
 
 // Ready reports whether the Web API answers.
 func (s *Supervisor) Ready() bool { s.mu.Lock(); defer s.mu.Unlock(); return s.ready }
@@ -120,7 +120,7 @@ func (s *Supervisor) Status() map[string]any {
 // SetLastError records a failure.
 func (s *Supervisor) SetLastError(msg string) { s.mu.Lock(); s.lastError = msg; s.mu.Unlock() }
 
-func (s *Supervisor) port() int64 { return s.cfg.Int("qbittorrent.port", 8089) }
+func (s *Supervisor) port() int64 { return s.cfg.View().QBit.Port }
 
 func (s *Supervisor) writeProfile() error {
 	conf := filepath.Join(s.Profile(), "qBittorrent", "config", "qBittorrent.conf")
@@ -128,7 +128,7 @@ func (s *Supervisor) writeProfile() error {
 		// 4.x waits on stdin for this otherwise; 5.x reads the same key.
 		"LegalNotice": {{"Accepted", "true"}},
 		"Preferences": {
-			{`WebUI\Address`, s.cfg.Str("qbittorrent.host", "127.0.0.1")},
+			{`WebUI\Address`, s.cfg.View().QBit.Host},
 			{`WebUI\Port`, strconv.FormatInt(s.port(), 10)},
 			// Only on localhost, the same trust boundary as aria2's RPC.
 			{`WebUI\LocalHostAuth`, "false"},
@@ -150,7 +150,7 @@ func (s *Supervisor) probe() bool {
 }
 
 func (s *Supervisor) startupTimeout() time.Duration {
-	return time.Duration(s.cfg.Float("qbittorrent.startup_timeout", 30) * float64(time.Second))
+	return time.Duration(s.cfg.View().QBit.StartupTimeout * float64(time.Second))
 }
 
 // Start adopts, attaches to or spawns qBittorrent.
@@ -366,7 +366,7 @@ func (s *Supervisor) monitor(ctx context.Context) {
 		msg := s.lastError
 		s.mu.Unlock()
 		s.onEvent("error", msg, nil)
-		if !s.cfg.Bool("qbittorrent.restart_on_exit", true) {
+		if !s.cfg.View().QBit.RestartOnExit {
 			return
 		}
 		s.mu.Lock()
@@ -410,7 +410,7 @@ func (s *Supervisor) Stop() {
 	owned := s.Managed() && (s.proc != nil || s.adopted)
 	proc, done := s.proc, s.procDone
 	s.mu.Unlock()
-	if owned && s.cfg.Bool("qbittorrent.stop_on_exit", true) {
+	if owned && s.cfg.View().QBit.StopOnExit {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		_ = s.client.Shutdown(ctx)
 		cancel()
@@ -453,8 +453,8 @@ type Engine struct {
 // NewEngine wires the engine.
 func NewEngine(cfg *config.Config, onEvent EventFunc) *Engine {
 	e := &Engine{cfg: cfg, onEvent: onEvent, fileCounts: map[string]int{}, stopping: map[string]bool{}}
-	e.Client = NewClient(cfg.Str("qbittorrent.host", "127.0.0.1"), int(cfg.Int("qbittorrent.port", 8089)),
-		strOrEmpty(cfg.GetOr("qbittorrent.username", "")), strOrEmpty(cfg.GetOr("qbittorrent.password", "")))
+	q := cfg.View().QBit
+	e.Client = NewClient(q.Host, int(q.Port), q.Username, q.Password)
 	e.Supervisor = &Supervisor{cfg: cfg, client: e.Client, onEvent: onEvent, onReady: e.ApplySettings}
 	return e
 }
@@ -500,21 +500,17 @@ func (e *Engine) Stop() { e.Supervisor.Stop() }
 func (e *Engine) PublicState() map[string]any { return e.Supervisor.Status() }
 
 // DownloadOnly is torrent.download_only.
-func (e *Engine) DownloadOnly() bool { return e.cfg.Bool("torrent.download_only", false) }
+func (e *Engine) DownloadOnly() bool { return e.cfg.View().Torrent.DownloadOnly }
 
 func (e *Engine) configured(key string) string {
-	v := pyx.M(e.cfg.Get("aria2.options"))[key]
-	if !pyx.Truthy(v) {
-		return "0"
-	}
-	return pyx.Str(v)
+	return e.cfg.View().Aria2.Opt(key, "0")
 }
 
 // ApplySettings brings qBittorrent's preferences in line with the manager's.
 func (e *Engine) ApplySettings(ctx context.Context) error {
 	prefs := map[string]any{"dl_limit": ParseSpeed(limits.LiveLimit(e.cfg))}
-	if folder := e.cfg.GetOr("aria2.options.dir", ""); pyx.Truthy(folder) {
-		prefs["save_path"] = pyx.Str(pyx.Stringify(folder))
+	if folder := e.cfg.View().Aria2.Dir(); folder != "" {
+		prefs["save_path"] = folder
 	}
 	for k, v := range e.seedingPrefs() {
 		prefs[k] = v
@@ -526,23 +522,7 @@ func (e *Engine) ApplySettings(ctx context.Context) error {
 }
 
 func (e *Engine) queueValue(name string) int64 {
-	t, ok := e.cfg.GetOr("torrent", nil).(map[string]any)
-	if !ok {
-		return 0
-	}
-	v, has := t[name]
-	if !has {
-		return 0
-	}
-	s := strings.TrimSpace(pyx.Str(v))
-	if s == "" {
-		return 0
-	}
-	n, err := strconv.ParseInt(s, 10, 64)
-	if err != nil || n < 0 {
-		return 0
-	}
-	return n
+	return e.cfg.View().Torrent.Queue[name]
 }
 
 // QueueOptionsMap is the queue limits as the settings UIs see them.

@@ -155,14 +155,13 @@ func New(cfg *config.Config, stateDir string, onEvent EventFunc) *Vpn {
 }
 
 // Enabled is the master switch.
-func (v *Vpn) Enabled() bool { return v.cfg.Bool("vpn.enabled", false) }
+func (v *Vpn) Enabled() bool { return v.cfg.View().VPN.Enabled }
 
 // Folder of WireGuard configs.
 func (v *Vpn) Folder() string {
-	f := v.cfg.Get("vpn.folder")
-	s := DefaultFolder
-	if pyx.Truthy(f) {
-		s = pyx.Str(f)
+	s := v.cfg.View().VPN.Folder
+	if s == "" {
+		s = DefaultFolder
 	}
 	return filepath.Clean(config.Expand(s))
 }
@@ -188,10 +187,7 @@ func (v *Vpn) Servers() []string {
 
 // Server is the chosen config, or the first.
 func (v *Vpn) Server() string {
-	chosen := ""
-	if c := v.cfg.Get("vpn.server"); pyx.Truthy(c) {
-		chosen = pyx.Str(c)
-	}
+	chosen := v.cfg.View().VPN.Server
 	servers := v.Servers()
 	for _, s := range servers {
 		if s == chosen {
@@ -207,8 +203,8 @@ func (v *Vpn) Server() string {
 // Sites on the list.
 func (v *Vpn) Sites() []string {
 	out := []string{}
-	for _, x := range pyx.L(v.cfg.GetOr("vpn.sites", []any{})) {
-		if s := SiteOf(pyx.Str(x)); s != "" {
+	for _, x := range v.cfg.View().VPN.Sites {
+		if s := SiteOf(x); s != "" {
 			out = append(out, s)
 		}
 	}
@@ -216,7 +212,7 @@ func (v *Vpn) Sites() []string {
 }
 
 // Port of the HTTP proxy.
-func (v *Vpn) Port() int64 { return v.cfg.Int("vpn.port", 25345) }
+func (v *Vpn) Port() int64 { return v.cfg.View().VPN.Port }
 
 // ProxyURL for aria2's all-proxy.
 func (v *Vpn) ProxyURL() string { return fmt.Sprintf("http://127.0.0.1:%d", v.Port()) }
@@ -225,7 +221,7 @@ func (v *Vpn) infoPort() int64 { return v.Port() + 1 }
 
 // Binary is wireproxy's path, "" when missing.
 func (v *Vpn) Binary() string {
-	name := pyx.Str(v.cfg.GetOr("vpn.binary", "wireproxy"))
+	name := v.cfg.View().VPN.Binary
 	if p, err := exec.LookPath(name); err == nil {
 		return p
 	}

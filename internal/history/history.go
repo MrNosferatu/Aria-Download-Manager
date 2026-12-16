@@ -48,23 +48,18 @@ func New(cfg *config.Config) *History {
 }
 
 // Enabled is history.enabled.
-func (h *History) Enabled() bool { return h.cfg.Bool("history.enabled", true) }
+func (h *History) Enabled() bool { return h.cfg.View().History.Enabled }
 
 // Path of the JSON file.
 func (h *History) Path() string {
-	p := h.cfg.GetOr("history.file", nil)
-	if !pyx.Truthy(p) {
-		return config.Expand("~/.local/share/aria-download-manager/history.json")
+	if p := h.cfg.View().History.File; p != "" {
+		return config.Expand(p)
 	}
-	return config.Expand(pyx.Str(p))
+	return config.Expand("~/.local/share/aria-download-manager/history.json")
 }
 
 func (h *History) maxEntries() int {
-	n := pyx.IntOr(orZero(h.cfg.GetOr("history.max_entries", 2000)), 0)
-	if n < 0 {
-		return 0
-	}
-	return int(n)
+	return h.cfg.View().History.MaxEntries
 }
 
 func orZero(v any) any {

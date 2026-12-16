@@ -130,15 +130,11 @@ func NewDownloadOnly(cfg *config.Config, rpc *aria2.Client, onEvent EventFunc) *
 }
 
 // Enabled is torrent.download_only.
-func (d *DownloadOnly) Enabled() bool { return d.cfg.Bool("torrent.download_only", false) }
+func (d *DownloadOnly) Enabled() bool { return d.cfg.View().Torrent.DownloadOnly }
 
 // ConfiguredUploadLimit from Settings.
 func (d *DownloadOnly) ConfiguredUploadLimit() string {
-	v := pyx.M(d.cfg.Get("aria2.options"))["max-overall-upload-limit"]
-	if !pyx.Truthy(v) {
-		return "0"
-	}
-	return pyx.Str(v)
+	return d.cfg.View().Aria2.Opt("max-overall-upload-limit", "0")
 }
 
 // Prepare resolves the pseudo-option in a new download's options: an explicit
@@ -175,20 +171,14 @@ func (d *DownloadOnly) Translate(options map[string]any) map[string]any {
 		}
 		return out
 	}
-	configured := pyx.M(d.cfg.Get("aria2.options"))
-	out["seed-time"] = NoSeedTime
-	if pyx.Truthy(configured["seed-time"]) {
-		out["seed-time"] = pyx.Str(configured["seed-time"])
-	}
+	configured := d.cfg.View().Aria2
+	out["seed-time"] = configured.Opt("seed-time", NoSeedTime)
 	cur := any(limits.UploadFloor)
 	if v, ok := out["max-upload-limit"]; ok {
 		cur = v
 	}
 	if pyx.Str(cur) == limits.UploadFloor {
-		out["max-upload-limit"] = "0"
-		if pyx.Truthy(configured["max-upload-limit"]) {
-			out["max-upload-limit"] = pyx.Str(configured["max-upload-limit"])
-		}
+		out["max-upload-limit"] = configured.Opt("max-upload-limit", "0")
 	}
 	return out
 }

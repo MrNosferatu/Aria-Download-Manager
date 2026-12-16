@@ -123,8 +123,7 @@ type JoinDesk struct {
 func newJoinDesk(e *Engine) *JoinDesk { return &JoinDesk{e: e, state: "idle", lan: []string{}} }
 
 func (j *JoinDesk) relay() (string, string) {
-	u := strings.TrimSpace(pyx.Str(orAny(j.e.Setting("relay", ""), "")))
-	t := strings.TrimSpace(pyx.Str(orAny(j.e.Setting("relay_token", ""), "")))
+	u, t := j.e.cfg.View().Remote.Relay, j.e.cfg.View().Remote.RelayToken
 	if u != "" {
 		return u, t
 	}
@@ -203,7 +202,10 @@ func (j *JoinDesk) Start() map[string]any {
 	j.mu.Unlock()
 
 	if addrs := LanAddresses(); len(addrs) > 0 {
-		want := pyx.IntOr(orAny(j.e.Setting("join_port", int64(JoinPort)), int64(JoinPort)), JoinPort)
+		want := int64(JoinPort)
+		if p := j.e.cfg.View().Remote.JoinPort; p != nil {
+			want = *p
+		}
 		if port := j.listen(int(want)); port != 0 {
 			j.mu.Lock()
 			for _, a := range addrs {

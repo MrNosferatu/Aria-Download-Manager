@@ -53,7 +53,7 @@ func DefaultSocketPath() string {
 
 // SocketPathFor is server.socket, else the default.
 func SocketPathFor(cfg *config.Config) string {
-	if s := strings.TrimSpace(cfg.Str("server.socket", "")); s != "" {
+	if s := strings.TrimSpace(cfg.View().Socket); s != "" {
 		return config.Expand(s)
 	}
 	return DefaultSocketPath()

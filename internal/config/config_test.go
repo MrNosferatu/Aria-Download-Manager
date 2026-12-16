@@ -47,7 +47,7 @@ func TestConfig(t *testing.T) {
 		t.Fatal(err)
 	}
 	check(t, "user values win", cfg.Get("server.socket") == "/tmp/custom.sock")
-	check(t, "defaults fill the gaps", cfg.Float("poll_interval", 0) == 1.0)
+	check(t, "defaults fill the gaps", cfg.View().PollInterval == 1.0)
 	check(t, "nested user options merge, not replace",
 		cfg.Get("aria2.options.split") == "32" && cfg.Get("aria2.options.continue") == "false")
 
@@ -68,8 +68,8 @@ func TestConfig(t *testing.T) {
 	_ = os.WriteFile(old, raw, 0o644)
 	again, _ := New(old)
 	check(t, "turned on again afterwards, it stays on", again.Get("aria2.options.continue") == "true")
-	check(t, "paths expanded", !strings.HasPrefix(cfg.Str("aria2.session_file", ""), "~"))
-	check(t, "managed mode generates an RPC secret", len(cfg.Str("aria2.rpc.secret", "")) > 10)
+	check(t, "paths expanded", !strings.HasPrefix(cfg.View().Aria2.SessionFile, "~"))
+	check(t, "managed mode generates an RPC secret", len(cfg.View().Aria2.Secret) > 10)
 
 	cfg.SetRules([]any{map[string]any{"name": "only", "enabled": false,
 		"when": map[string]any{"speed_below": 1}, "action": "log_only"}})
@@ -81,4 +81,45 @@ func TestConfig(t *testing.T) {
 	check(t, "save() keeps unrelated user keys", sub(reread, "server")["socket"] == "/tmp/custom.sock")
 	js, _ := json.Marshal(reread["aria2"])
 	check(t, "save() does not write the generated secret", !strings.Contains(string(js), "secret"), string(js))
+}
+
+func TestView(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "cfg.yaml")
+	_ = os.WriteFile(path, []byte(`poll_interval_idle:
+aria2:
+  managed: false
+  rpc: {port: "6900"}
+  options: {dir: /dl, seed-time: 0}
+history: {max_entries: -4}
+torrent: {max_active: "x", max_active_seeding: 2}
+remote: {relay: "  r  ", connections: 0, join_port: "nope"}
+media: {max_parallel: 0}
+finish: {shutdown_command: [], suspend_command: [loginctl, suspend]}
+vpn: {sites: [a.com, 5]}
+`), 0o644)
+	cfg, err := New(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := cfg.View()
+	check(t, "a null value takes the reader's default", v.PollIntervalIdle == 5.0, v.PollIntervalIdle)
+	check(t, "a quoted number reads as a number", v.Aria2.Port == 6900 && v.Aria2.PortText == "6900", v.Aria2.Port)
+	check(t, "options read as text", v.Aria2.Dir() == "/dl" && v.Aria2.Opt("seed-time", "x") == "0" &&
+		v.Aria2.Opt("missing", "d") == "d")
+	check(t, "a negative history cap reads 0", v.History.MaxEntries == 0)
+	check(t, "queue limits: invalid 0, valid kept, unset absent",
+		v.Torrent.Queue["max_active"] == 0 && v.Torrent.Queue["max_active_seeding"] == 2, v.Torrent.Queue)
+	check(t, "remote: trimmed, empty falls back", v.Remote.Relay == "r" && v.Remote.Connections == 8 &&
+		v.Remote.JoinPort == nil && v.Remote.Enabled)
+	check(t, "media parallel 0 falls back to 2", v.MediaMaxParallel == 2)
+	_, hasShutdown := v.Finish.Commands["shutdown"]
+	check(t, "an empty command is unset", !hasShutdown &&
+		slices.Equal(v.Finish.Commands["suspend"], []string{"loginctl", "suspend"}))
+	check(t, "sites as text", slices.Equal(v.VPN.Sites, []string{"a.com", "5"}), v.VPN.Sites)
+	check(t, "the view is cached", cfg.View() == v)
+	cfg.SetSaved("vpn", map[string]any{"enabled": true})
+	check(t, "a saved change rebuilds it", cfg.View() != v && cfg.View().VPN.Enabled)
+	cfg.Update(func(data, _ map[string]any) { data["rules_enabled"] = false })
+	check(t, "so does an update", !cfg.View().RulesEnabled)
 }

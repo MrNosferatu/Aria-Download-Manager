@@ -271,23 +271,11 @@ func NewEngine(cfg *config.Config, stateDir string, onEvent EventFunc, poke func
 
 func (e *Engine) event(level, msg string) { e.onEvent(level, msg, nil) }
 
-// Setting reads remote.<key>.
-func (e *Engine) Setting(key string, def any) any {
-	sec, ok := e.cfg.Get("remote").(map[string]any)
-	if !ok {
-		return def
-	}
-	if v, ok := sec[key]; ok {
-		return v
-	}
-	return def
-}
-
 // Enabled: remote.enabled.
-func (e *Engine) Enabled() bool { return pyx.Truthy(e.Setting("enabled", true)) }
+func (e *Engine) Enabled() bool { return e.cfg.View().Remote.Enabled }
 
 // AutoCopy: remote.auto_copy.
-func (e *Engine) AutoCopy() bool { return pyx.Truthy(e.Setting("auto_copy", true)) }
+func (e *Engine) AutoCopy() bool { return e.cfg.View().Remote.AutoCopy }
 
 func expandUser(p string) string {
 	if p == "~" || strings.HasPrefix(p, "~/") {
@@ -298,14 +286,12 @@ func expandUser(p string) string {
 
 // CopyDir is where copies back land.
 func (e *Engine) CopyDir() string {
-	folder := e.Setting("copy_dir", "")
-	if !pyx.Truthy(folder) {
-		folder = e.cfg.GetOr("aria2.options.dir", "")
+	view := e.cfg.View()
+	s := view.Remote.CopyDir
+	if s == "" {
+		s = view.Aria2.Dir()
 	}
-	s := ""
-	if pyx.Truthy(folder) {
-		s = pyx.Str(folder)
-	} else {
+	if s == "" {
 		s = filepath.Join(config.Expand("~"), "Downloads")
 	}
 	return filepath.Clean(expandUser(s))
@@ -941,17 +927,11 @@ func (e *Engine) Add(r AddRequest) (string, error) {
 	}
 	folder := r.Folder
 	if folder == "" {
-		if f := e.Setting("folder", ""); pyx.Truthy(f) {
-			folder = pyx.Str(f)
-		}
-	}
-	conns := e.Setting("connections", int64(8))
-	if !pyx.Truthy(conns) {
-		conns = int64(8)
+		folder = e.cfg.View().Remote.Folder
 	}
 	body := map[string]any{"job_id": jobID, "url": r.URL, "mirrors": []any{}, "headers": headers,
 		"page": r.Page, "name": r.Name, "folder": folder, "size": r.Size, "sha256": nil, "start": r.Start,
-		"queue": nil, "speed_limit": int64(0), "conns": pyx.IntOr(conns, 8)}
+		"queue": nil, "speed_limit": int64(0), "conns": e.cfg.View().Remote.Connections}
 	if r.Kind != "" {
 		body["kind"] = r.Kind
 	}

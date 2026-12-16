@@ -53,11 +53,11 @@ func pyRepr(v any) string {
 }
 
 // SlowEnabled is slow_mode.enabled.
-func SlowEnabled(cfg *config.Config) bool { return cfg.Bool("slow_mode.enabled", false) }
+func SlowEnabled(cfg *config.Config) bool { return cfg.View().SlowMode.Enabled }
 
 // SlowLimit is the slow limit in force while slow mode is on.
 func SlowLimit(cfg *config.Config) string {
-	l, err := ValidSlowLimit(cfg.GetOr("slow_mode.download_limit", DefaultSlowLimit))
+	l, err := ValidSlowLimit(cfg.View().SlowMode.DownloadLimit)
 	if err != nil {
 		return DefaultSlowLimit
 	}
@@ -66,11 +66,7 @@ func SlowLimit(cfg *config.Config) string {
 
 // ConfiguredLimit is the normal download limit from Settings.
 func ConfiguredLimit(cfg *config.Config) string {
-	v := pyx.M(cfg.Get("aria2.options"))["max-overall-download-limit"]
-	if !pyx.Truthy(v) {
-		return "0"
-	}
-	return pyx.Str(v)
+	return cfg.View().Aria2.Opt("max-overall-download-limit", "0")
 }
 
 // LiveLimit is the download limit that should be in force right now.
