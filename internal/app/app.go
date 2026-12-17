@@ -68,6 +68,7 @@ type App struct {
 
 	mu              sync.Mutex
 	clearedMetadata map[string]bool
+	agents          agentBook
 	sniffed         map[string]bool
 	enrichScheduled bool
 

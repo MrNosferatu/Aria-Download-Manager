@@ -74,8 +74,7 @@ async function report(settings, message, isError, tabId, action) {
    Source Extensions, so video.src is a blob: handle to a buffer in memory. The
    manifest is still plainly visible on the network, though, and it is a
    published list of every quality the site will serve. So: watch the traffic,
-   not the DOM. Observation only — MV3 has no blocking webRequest and none is
-   needed here. */
+   not the DOM. Observation only: nothing is blocked here. */
 
 const MANIFEST_RE = /\.(m3u8|m3u|mpd)(\?|#|$)/i;
 const DIRECT_RE = /\.(mp4|webm|mkv|mov|m4v|flv)(\?|#|$)/i;
@@ -315,6 +314,8 @@ async function openDialog(settings, item) {
   payload.browserId = item.browserId ?? null;
   // Only guessed from the URL: the server's own name (the probe) is better.
   payload.nameGuessed = !item.filename && !item.downloadAttr;
+  // Already looked at on the way here: the dialog need not ask the site again.
+  payload.probe = item.probe || null;
   const id = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
   await dialogStore.set({ [`dialog:${id}`]: payload });
   // Compact to start with: the dialog fits its height to what it shows.
@@ -443,7 +444,7 @@ api.downloads.onCreated.addListener(async (item) => {
   handedOff.add(item.id);
   const hold = await holdBrowserDownload(item.id);
   const keepInBrowser = async () => {
-    if (hold === 'held') await resumeInBrowser(item.id, item.url);
+    if (hold === 'held') await resumeInBrowser(item.id, item.url, item.referrer);
     handedOff.delete(item.id);
   };
 
@@ -477,9 +478,9 @@ api.downloads.onCreated.addListener(async (item) => {
   }
 
   // Ask the manager to look at the link: the server's name for the file, and
-  // whether it gets a web page where the browser got a file.
+  // whether it gets a web page, or a refusal, where the browser got a file.
   const probe = await probeLink(item);
-  if (hold && probe && pageInsteadOfFile(name, item.mime, probe)) {
+  if (hold && probe && (pageInsteadOfFile(name, item.mime, probe) || refusedLink(probe))) {
     await keepInBrowser();
     if (settings.notifyErrors !== false) {
       notify(`${name || probe.name || 'This file'}: the site only gives it to the browser, so the browser is downloading it.`, false);
@@ -545,7 +546,7 @@ async function dropBrowserDownload(id) {
 }
 
 // Let the browser finish what it started; start it afresh if it cannot resume.
-async function resumeInBrowser(id, url) {
+async function resumeInBrowser(id, url, referer) {
   if (id !== null && id !== undefined) {
     try {
       const [found] = await api.downloads.search({ id });
@@ -557,22 +558,138 @@ async function resumeInBrowser(id, url) {
     } catch { /* not resumable: fall through to a fresh download */ }
     await dropBrowserDownload(id);
   }
+  if (HOLDS_RESPONSES && /^https?:/i.test(referer || '')) {
+    // Firefox takes the page along; Chromium refuses that header.
+    try {
+      await api.downloads.download({ url, headers: [{ name: 'Referer', value: referer }] });
+      return;
+    } catch { /* without it, then */ }
+  }
   await api.downloads.download({ url });
 }
 
 // What the manager gets for this link (its name, size, whether it is a web
 // page), or null when it could not look.
 async function probeLink(item) {
+  const last = recentProbes.get(item.url);
+  if (last && Date.now() - last.at < PROBE_FRESH_MS) return last.probe;
   try {
-    return await request('/api/intake/probe', {
+    const probe = await request('/api/intake/probe', {
       url: item.url,
       referer: item.referrer || null,
       cookie: (await cookieHeaderFor(item.url)) || null,
       userAgent: navigator.userAgent,
     });
+    for (const [url, seen] of recentProbes) if (Date.now() - seen.at > PROBE_FRESH_MS) recentProbes.delete(url);
+    recentProbes.set(item.url, { probe, at: Date.now() });
+    return probe;
   } catch {
     return null;
   }
+}
+
+// A response let through after a look becomes a browser download a moment
+// later: one look serves both.
+const recentProbes = new Map();
+const PROBE_FRESH_MS = 15000;
+
+// The site turns the manager away from a file it gave the browser.
+const refusedLink = (probe) => [401, 403, 404, 410].includes(Number(probe.status));
+
+/* ------------------------------------ Firefox: caught before it downloads */
+/* Once a download exists, Firefox has already opened its downloads panel for
+   it. Firefox (not Chromium) lets an extension hold a response, so one that is
+   plainly a file is handed to the manager while only its headers are in, and
+   cancelled once the manager has it: Firefox never starts a download at all.
+   Whatever is doubtful (no manager, a refusal, a web page, a form's answer, a
+   type Firefox may show) goes through untouched, and the listener above deals
+   with the download as it always has. */
+const HOLDS_RESPONSES = typeof api.runtime.getBrowserInfo === 'function';
+const HOLD_MS = 8000;
+
+// Types Firefox never shows in a tab. Any other counts only when the server
+// says "attachment".
+const FILE_TYPES = new RegExp('^application/(?:octet-stream|binary|force-download|x-download|download'
+  + '|zip|x-zip|x-zip-compressed|gzip|x-gzip|x-7z-compressed|x-rar|x-rar-compressed|vnd\\.rar|x-tar|x-gtar'
+  + '|x-compressed-tar|x-bzip2?|x-xz|zstd|x-bittorrent|x-msdownload|x-msdos-program|x-msi|x-dosexec'
+  + '|vnd\\.microsoft\\.portable-executable|vnd\\.android\\.package-archive|x-debian-package'
+  + '|vnd\\.debian\\.binary-package|x-rpm|x-redhat-package-manager|x-iso9660-image|x-cd-image'
+  + '|x-apple-diskimage|java-archive|epub\\+zip|msword|vnd\\.ms-[a-z-]+|vnd\\.openxmlformats-.+)$', 'i');
+
+function responseFile(details) {
+  const get = (name) => {
+    const h = (details.responseHeaders || []).find((x) => x.name.toLowerCase() === name);
+    return (h && h.value) || '';
+  };
+  const mime = get('content-type').split(';')[0].trim();
+  const attached = /^\s*attachment\b/i.test(get('content-disposition'));
+  if (!attached) {
+    if (!FILE_TYPES.test(mime)) return null;
+    // Firefox opens a PDF in its viewer even when it comes as plain bytes.
+    if (/\.pdf$/i.test(filenameFromUrl(details.url)) || /\.pdf\b/i.test(get('content-disposition'))) return null;
+  }
+  return { mime, size: Number(get('content-length')) || -1 };
+}
+
+// Tabs a link opened that have shown nothing yet: one opened only for a file
+// closes with it, as Firefox does for its own downloads.
+const blankTabs = new Set();
+
+async function takeResponse(details) {
+  if (details.method !== 'GET' || details.statusCode !== 200) return {};
+  const file = responseFile(details);
+  if (!file) return {};
+  const settings = await settingsNow();
+  if (!settings.enabled || !settings.intercept) return {};
+  const from = details.originUrl || details.documentUrl || '';
+  const page = /^https?:/i.test(from) ? from : '';
+  if (isBlocked(settings, details.url, page)) return {};
+  if (!settings.captureMagnets && isTorrentFile(details.url, '', file.mime)) return {};
+  if (settings.minSizeMB > 0 && file.size > 0 && file.size < settings.minSizeMB * 1024 * 1024) return {};
+  if (!(await managerReachable())) return {};
+
+  const probe = await Promise.race([
+    probeLink({ url: details.url, referrer: page }),
+    new Promise((resolve) => { setTimeout(resolve, HOLD_MS, null); }),
+  ]);
+  if (!probe || probe.error || refusedLink(probe)) return {};
+  const name = probe.name || filenameFromUrl(details.url);
+  if (pageInsteadOfFile(name, file.mime, probe)) return {};
+  if (!settings.captureMagnets && (probe.kind === 'torrent' || isTorrentFile(details.url, name, file.mime))) return {};
+
+  const item = {
+    url: details.url, filename: name, referer: page, source: hostOf(page || details.url),
+    size: file.size, mime: file.mime, fromBrowser: true, probe,
+  };
+  try {
+    if (settings.askBeforeDownload) {
+      await openDialog(settings, item);
+    } else {
+      const added = await sendToManager(settings, item);
+      report(settings, `Sent to Aria · ${added}`, false, details.tabId, { label: 'Open', kind: 'manager' });
+      refreshBadge();
+    }
+  } catch (err) {
+    console.warn('not taken before the download, leaving it to the download listener', err);
+    return {};
+  }
+  if (details.type === 'main_frame' && blankTabs.delete(details.tabId)) {
+    api.tabs.remove(details.tabId).catch(() => {});
+  }
+  return { cancel: true };
+}
+
+if (HOLDS_RESPONSES) {
+  api.webRequest.onHeadersReceived.addListener(
+    (details) => takeResponse(details).catch(() => ({})),
+    { urls: ['http://*/*', 'https://*/*'], types: ['main_frame', 'sub_frame'] },
+    ['blocking', 'responseHeaders'],
+  );
+  api.webNavigation.onCreatedNavigationTarget.addListener((details) => { blankTabs.add(details.tabId); });
+  api.webNavigation.onCommitted.addListener((details) => {
+    if (details.frameId === 0 && details.url !== 'about:blank') blankTabs.delete(details.tabId);
+  });
+  api.tabs.onRemoved.addListener((tabId) => blankTabs.delete(tabId));
 }
 
 /* ------------------------------------------- magnet: link interception */
@@ -1053,7 +1170,7 @@ api.runtime.onMessage.addListener((message, sender, sendResponse) => {
         // it was held, else start one (started by this extension, so the
         // interception listener leaves it alone).
         try {
-          await resumeInBrowser(message.browserId, message.url);
+          await resumeInBrowser(message.browserId, message.url, message.referer);
           handedOff.delete(message.browserId);
           sendResponse({ ok: true });
         } catch (err) {

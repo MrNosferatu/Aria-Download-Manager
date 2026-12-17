@@ -76,6 +76,10 @@ func (a *App) probeLink(ctx context.Context, link string, headers map[string]str
 		"resumable": nil, "finalUrl": link}
 	client := httpClient(time.Duration(seconds*float64(time.Second)), proxy)
 	defer client.CloseIdleConnections()
+	host, agent := linkHost(link), headers["User-Agent"]
+	if refused, _ := a.agents.answer(host); refused && browserAgent(agent) {
+		agent = OwnAgent
+	}
 	do := func(method string, extra map[string]string) (*http.Response, error) {
 		req, err := http.NewRequestWithContext(ctx, method, link, nil)
 		if err != nil {
@@ -83,6 +87,9 @@ func (a *App) probeLink(ctx context.Context, link string, headers map[string]str
 		}
 		for k, v := range headers {
 			req.Header.Set(k, v)
+		}
+		if agent != "" {
+			req.Header.Set("User-Agent", agent)
 		}
 		for k, v := range extra {
 			req.Header.Set(k, v)
@@ -94,6 +101,19 @@ func (a *App) probeLink(ctx context.Context, link string, headers map[string]str
 		res.Body.Close()
 		res, err = do("GET", map[string]string{"Range": "bytes=0-0"})
 	}
+	if err == nil && browserAgent(agent) {
+		if res.StatusCode < 400 {
+			a.agents.note(host, false)
+		} else if res.StatusCode == http.StatusForbidden {
+			// Refused as a browser: ask again under the manager's own name.
+			agent = OwnAgent
+			if again, err2 := do("GET", map[string]string{"Range": "bytes=0-0"}); err2 == nil {
+				res.Body.Close()
+				res = again
+				a.agents.note(host, res.StatusCode < 400)
+			}
+		}
+	}
 	if err != nil {
 		text := firstLine(err)
 		if r := []rune(text); len(r) > 120 {
@@ -103,6 +123,7 @@ func (a *App) probeLink(ctx context.Context, link string, headers map[string]str
 		return info
 	}
 	defer res.Body.Close()
+	info["status"] = int64(res.StatusCode)
 	if res.StatusCode < 400 {
 		for k, v := range ProbeHeaders(res.StatusCode, res.Header.Get) {
 			info[k] = v

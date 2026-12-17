@@ -323,7 +323,7 @@ async function init() {
   if (!torrent) {
     busy('Checking the link…');
     try {
-      D.probe = await call('POST', '/api/intake/probe', {
+      D.probe = p.probe || await call('POST', '/api/intake/probe', {
         url: p.url, referer: p.referer || null, cookie: p.cookie || null, userAgent: p.userAgent || null,
       });
       torrent = D.probe.kind === 'torrent';
@@ -650,7 +650,8 @@ $('btn-browser').addEventListener('click', (e) => guarded(e.currentTarget, async
   abandon();
   const browserId = D.payload.browserId;
   D.payload.browserId = null;  // resumed below, not dropped
-  const reply = await api.runtime.sendMessage({ type: 'dialogBrowser', url: D.payload.url, browserId });
+  const reply = await api.runtime.sendMessage({ type: 'dialogBrowser', url: D.payload.url, browserId,
+    referer: D.payload.referer });
   if (!reply || !reply.ok) throw new Error((reply && reply.error) || 'the browser would not start it');
   closeSoon();
 }));

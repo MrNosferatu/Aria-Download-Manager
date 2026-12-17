@@ -63,6 +63,14 @@ func headerDict(lines any) map[string]string {
 	return out
 }
 
+func strMap(m map[string]any) map[string]string {
+	out := map[string]string{}
+	for k, v := range m {
+		out[k] = pyx.Str(v)
+	}
+	return out
+}
+
 func remoteHeaders(headers map[string]any, cookie, referer, userAgent *string) map[string]any {
 	out := map[string]any{}
 	for k, v := range headers {

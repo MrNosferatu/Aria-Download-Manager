@@ -578,7 +578,11 @@ func (a *App) routesMore(r *web.Router) {
 		for k, v := range headers {
 			hd[k] = v
 		}
-		if err := a.Remote.Refresh(gid, u, remoteHeaders(hd, cookie, referer, ua)); err != nil {
+		fresh := remoteHeaders(hd, cookie, referer, ua)
+		if own := a.agentFor(ctx, []string{u}, strMap(fresh), ua, "auto"); own != ua {
+			fresh["User-Agent"] = *own
+		}
+		if err := a.Remote.Refresh(gid, u, fresh); err != nil {
 			return nil, err
 		}
 		a.Poller.Poke()
@@ -1746,6 +1750,9 @@ func (a *App) intakeAdd(ctx context.Context, req *web.Request) (any, error) {
 			}
 		}
 		headers := remoteHeaders(extra, cookie, referer, ua)
+		if own := a.agentFor(ctx, uris, strMap(headers), ua, "auto"); own != ua {
+			headers["User-Agent"] = *own
+		}
 		src := deref(source)
 		if src == "" {
 			src = "browser"
@@ -1796,9 +1803,6 @@ func (a *App) intakeAdd(ctx context.Context, req *web.Request) (any, error) {
 	if deref(referer) != "" {
 		options["referer"] = *referer
 	}
-	if deref(ua) != "" {
-		options["user-agent"] = *ua
-	}
 	if deref(dir) != "" {
 		options["dir"] = *dir
 	}
@@ -1822,7 +1826,9 @@ func (a *App) intakeAdd(ctx context.Context, req *web.Request) (any, error) {
 	if deref(referer) != "" {
 		fetch["Referer"] = *referer
 	}
+	ua = a.agentFor(ctx, uris, fetch, ua, pyx.Str(netChoice))
 	if deref(ua) != "" {
+		options["user-agent"] = *ua
 		fetch["User-Agent"] = *ua
 	}
 	torrentOptions := map[string]any{}
