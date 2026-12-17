@@ -949,8 +949,14 @@ Rectangle {
                     //: sweeps in step, and one scrolled into view joins
                     //: mid-sweep instead of growing from the left edge like
                     //: progress. (The manager page's sweep keeps the same time.)
-                    FrameAnimation {
-                        running: sweep.visible && row.visible
+                    //: 25 steps a second, not one per screen refresh: each step
+                    //: draws the whole window again, and a torrent can take
+                    //: hours to find its details. None while nobody can see it.
+                    Timer {
+                        interval: 40
+                        repeat: true
+                        triggeredOnStart: true
+                        running: sweep.visible && row.visible && !!row.Window.window && row.Window.window.visible
                         onTriggered: {
                             const t = (Date.now() % 1400) / 1400
                             const e = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2

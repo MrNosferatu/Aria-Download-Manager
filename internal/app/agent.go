@@ -14,6 +14,9 @@ const OwnAgent = "AriaDownloadManager/" + Version
 // agentTTL: how long a site's answer about the browser's name is believed.
 const agentTTL = time.Hour
 
+// agentWait: how long adding a download waits for that answer, all tries together.
+const agentWait = 6 * time.Second
+
 // agentBook remembers which hosts refuse a download tool that carries the
 // browser's User-Agent. Some answer 403 to it and ask tools to say what they
 // are; most others expect the browser that found the link, so its name is
@@ -88,7 +91,9 @@ func (a *App) agentFor(ctx context.Context, uris []string, headers map[string]st
 			if a.Vpn.Wants(uri, choice) {
 				proxy = a.Vpn.ProxyURL()
 			}
-			a.probeLink(ctx, uri, ask, 5, proxy)
+			short, cancel := context.WithTimeout(ctx, agentWait)
+			a.probeLink(short, uri, ask, agentWait.Seconds(), proxy)
+			cancel()
 		}
 		if refused, _ := a.agents.answer(host); refused {
 			own := OwnAgent

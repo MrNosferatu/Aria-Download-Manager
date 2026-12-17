@@ -601,20 +601,18 @@ const refusedLink = (probe) => [401, 403, 404, 410].includes(Number(probe.status
    it. Firefox (not Chromium) lets an extension hold a response, so one that is
    plainly a file is handed to the manager while only its headers are in, and
    cancelled once the manager has it: Firefox never starts a download at all.
-   Whatever is doubtful (no manager, a refusal, a web page, a form's answer, a
-   type Firefox may show) goes through untouched, and the listener above deals
+   Whatever the manager cannot take (it is not running, the site refuses it or
+   gives it a web page, a form's answer) or Firefox may show goes through untouched, and the listener above deals
    with the download as it always has. */
 const HOLDS_RESPONSES = typeof api.runtime.getBrowserInfo === 'function';
 const HOLD_MS = 8000;
 
-// Types Firefox never shows in a tab. Any other counts only when the server
-// says "attachment".
-const FILE_TYPES = new RegExp('^application/(?:octet-stream|binary|force-download|x-download|download'
-  + '|zip|x-zip|x-zip-compressed|gzip|x-gzip|x-7z-compressed|x-rar|x-rar-compressed|vnd\\.rar|x-tar|x-gtar'
-  + '|x-compressed-tar|x-bzip2?|x-xz|zstd|x-bittorrent|x-msdownload|x-msdos-program|x-msi|x-dosexec'
-  + '|vnd\\.microsoft\\.portable-executable|vnd\\.android\\.package-archive|x-debian-package'
-  + '|vnd\\.debian\\.binary-package|x-rpm|x-redhat-package-manager|x-iso9660-image|x-cd-image'
-  + '|x-apple-diskimage|java-archive|epub\\+zip|msword|vnd\\.ms-[a-z-]+|vnd\\.openxmlformats-.+)$', 'i');
+// What Firefox may show in a tab instead of downloading. Every other
+// application/… type is a file, whatever a server calls it (an ISO alone goes by
+// x-iso9660-image, x-cd-image, vnd.efi.iso…). The rest (text, images, media)
+// counts only when the server says "attachment".
+const SHOWN_TYPES = /^application\/(?:pdf|json|xml|xhtml\+xml|.+\+(?:xml|json)|(?:x-)?(?:java|ecma)script|ogg|wasm|http-index-format|x-unknown-content-type)$/i;
+const isFileType = (mime) => /^application\/./i.test(mime) && !SHOWN_TYPES.test(mime);
 
 function responseFile(details) {
   const get = (name) => {
@@ -624,11 +622,21 @@ function responseFile(details) {
   const mime = get('content-type').split(';')[0].trim();
   const attached = /^\s*attachment\b/i.test(get('content-disposition'));
   if (!attached) {
-    if (!FILE_TYPES.test(mime)) return null;
+    if (!isFileType(mime)) return null;
     // Firefox opens a PDF in its viewer even when it comes as plain bytes.
     if (/\.pdf$/i.test(filenameFromUrl(details.url)) || /\.pdf\b/i.test(get('content-disposition'))) return null;
   }
-  return { mime, size: Number(get('content-length')) || -1 };
+  return { mime, size: Number(get('content-length')) || -1, name: attachedName(get('content-disposition')) };
+}
+
+// The file name in a Content-Disposition, or ''.
+function attachedName(value) {
+  const coded = /filename\*\s*=\s*utf-8'[^']*'([^;]+)/i.exec(value);
+  if (coded) {
+    try { return decodeURIComponent(coded[1].trim()).split(/[\\/]/).pop(); } catch { /* the plain one, then */ }
+  }
+  const plain = /filename\s*=\s*(?:"([^"]*)"|([^;]+))/i.exec(value);
+  return plain ? (plain[1] ?? plain[2]).trim().split(/[\\/]/).pop() : '';
 }
 
 // Tabs a link opened that have shown nothing yet: one opened only for a file
@@ -652,10 +660,11 @@ async function takeResponse(details) {
     probeLink({ url: details.url, referrer: page }),
     new Promise((resolve) => { setTimeout(resolve, HOLD_MS, null); }),
   ]);
-  if (!probe || probe.error || refusedLink(probe)) return {};
-  const name = probe.name || filenameFromUrl(details.url);
-  if (pageInsteadOfFile(name, file.mime, probe)) return {};
-  if (!settings.captureMagnets && (probe.kind === 'torrent' || isTorrentFile(details.url, name, file.mime))) return {};
+  // Only a clear "not for you" leaves it to Firefox. A site too slow to say
+  // is no reason to: the manager gets the link then too, as it always has.
+  const name = file.name || (probe && !probe.error && probe.name) || filenameFromUrl(details.url);
+  if (probe && (refusedLink(probe) || pageInsteadOfFile(name, file.mime, probe))) return {};
+  if (!settings.captureMagnets && ((probe && probe.kind === 'torrent') || isTorrentFile(details.url, name, file.mime))) return {};
 
   const item = {
     url: details.url, filename: name, referer: page, source: hostOf(page || details.url),
