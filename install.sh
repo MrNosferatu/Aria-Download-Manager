@@ -295,6 +295,35 @@ else
     note "extension work all the same."
   fi
 fi
+# Its tray icon's library, a package apart even where WebKitGTK is there already
+# (Ubuntu Desktop). Linux Mint has its own (XApp); DMS has the bar instead.
+tray_ok() { python3 -c '
+import gi
+for name, version in (("XApp", "1.0"), ("AyatanaAppIndicator3", "0.1"), ("AppIndicator3", "0.1")):
+    try:
+        gi.require_version(name, version)
+        break
+    except ValueError:
+        pass
+else:
+    raise SystemExit(1)' >/dev/null 2>&1; }
+if [[ -L "$DMS_PLUGIN" ]]; then
+  :
+elif tray_ok; then
+  note "tray icon      found"
+else
+  case "$pm" in
+    apt) tray_pkgs=(python3-gi gir1.2-ayatanaappindicator3-0.1) ;;
+    dnf) tray_pkgs=(python3-gobject libayatana-appindicator-gtk3) ;;
+    pacman) tray_pkgs=(python-gobject libayatana-appindicator) ;;
+    *) tray_pkgs=() ;;
+  esac
+  if ((${#tray_pkgs[@]})) && ask "Install ${tray_pkgs[*]} with $pm, for the tray icon?"; then
+    install_pkgs "${tray_pkgs[@]}" || note "Could not install them; there is no tray icon until they are."
+  else
+    note "No tray icon without an AppIndicator library; closing the window quits the app."
+  fi
+fi
 if [[ -s "$FONT_DIR/MaterialSymbolsRounded.ttf" ]] || fc-list 2>/dev/null | grep -q "Material Symbols Rounded"; then
   note "icon font      found"
 elif ((DRY)); then
