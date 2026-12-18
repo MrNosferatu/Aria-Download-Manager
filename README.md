@@ -50,6 +50,9 @@ The installer, safe to run again after a `git pull`:
 6. links and enables the DankBar plugin if DankMaterialShell is installed;
 7. adds the manager window to the app menu, opened at login (see below).
 
+It asks everything first, then runs to the end quietly (the details are in
+`~/.local/state/aria-download-manager/install.log`; `-v` shows them instead).
+The optional packages and the default app are only asked about the first time.
 `./install.sh --dry-run` shows what it would do; `-y` skips the questions;
 `--no-autostart` keeps the window from opening at login.
 

@@ -7,12 +7,15 @@
 #   - the browser extension's native-messaging bridge
 #   - a desktop entry that opens .torrent files and magnet links in the manager
 #   - the DankMaterialShell plugin, when DMS is installed
-#   - the manager window as a desktop app (needs Quickshell), in the app menu
+#   - the manager window as a desktop app, in the app menu
 #     and in the system tray at login (not on DMS, where the bar has it; Settings changes it)
+# Every question comes first; then it runs to the end on its own, what the
+# commands print going to ~/.local/state/aria-download-manager/install.log.
 # Safe to run again (after a git pull, or a move of the checkout).
 #
-#   ./install.sh               install, asking before anything that needs sudo
+#   ./install.sh               install
 #   ./install.sh -y            install, answering yes
+#   ./install.sh -v            show each step and what it prints
 #   ./install.sh --dry-run     print what would be done, change nothing
 #   ./install.sh --no-autostart  no tray icon at login
 #   ./install.sh --uninstall   remove the service, bridge, file handler, plugin link, app entries
@@ -33,28 +36,54 @@ RELEASES=https://github.com/MrNosferatu/Aria-Download-Manager/releases
 
 YES=0
 DRY=0
+VERBOSE=0
 UNINSTALL=0
 AUTOSTART=1
 for arg in "$@"; do
   case "$arg" in
     -y | --yes) YES=1 ;;
+    -v | --verbose) VERBOSE=1 ;;
     --dry-run) DRY=1 ;;
     --uninstall) UNINSTALL=1 ;;
     --no-autostart) AUTOSTART=0 ;;
-    -h | --help) sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h | --help) sed -n '/^set -/q;2,$p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "unknown option: $arg (see --help)" >&2; exit 2 ;;
   esac
 done
 
-say() { printf '\033[1m==>\033[0m %s\n' "$*"; }
-note() { printf '    %s\n' "$*"; }
+# Quiet by default: steps and their output go to the log, which is shown (its
+# end) only when something fails. tell always prints.
+LOG="${XDG_STATE_HOME:-$HOME/.local/state}/aria-download-manager/install.log"
+if ((DRY || VERBOSE)); then
+  LOG=/dev/stdout
+else
+  mkdir -p "$(dirname "$LOG")"
+  : >"$LOG"
+fi
+tell() { printf '%s\n' "$*"; }
+log() { if [[ "$LOG" == /dev/stdout ]]; then printf "$@"; else printf "$@" >>"$LOG"; fi; }
+say() { log '==> %s\n' "$*"; }
+note() { log '    %s\n' "$*"; }
 run() {
-  if ((DRY)); then printf '    [dry-run] %s\n' "$*"; else "$@"; fi
+  if ((DRY)); then printf '    [dry-run] %s\n' "$*"
+  elif ((VERBOSE)); then "$@"
+  else "$@" >>"$LOG" 2>&1
+  fi
 }
+die() { trap - EXIT; printf '%s\n' "$@" >&2; exit 1; }
+failed() {
+  local status=$?
+  ((status)) || return 0
+  if [[ "$LOG" != /dev/stdout ]]; then
+    echo "Failed. The end of $LOG:" >&2
+    tail -n 15 "$LOG" | sed 's/^/    /' >&2
+  fi
+}
+trap failed EXIT
 ask() {
-  ((YES)) && return 0
+  ((YES || DRY)) && return 0
   local reply
-  read -r -p "    $1 [Y/n] " reply
+  read -r -p "$1 [Y/n] " reply || return 1
   [[ -z "$reply" || "$reply" =~ ^[Yy] ]]
 }
 have() { command -v "$1" >/dev/null 2>&1; }
@@ -92,51 +121,115 @@ if ((UNINSTALL)); then
     say "Removing the DankBar plugin link"
     run rm -f "$DMS_PLUGIN"
   fi
-  say "Done. Kept: your downloads, config.yaml and ~/.local/share/aria-download-manager (history)."
+  tell "Removed. Kept: your downloads, config.yaml and ~/.local/share/aria-download-manager (history)."
   exit 0
 fi
 
-# ---------------------------------------------------------------- packages
+# ---------------------------------------------------------------- what is missing
 pm=""
 if have pacman; then pm=pacman
 elif have apt-get; then pm=apt
 elif have dnf; then pm=dnf
 fi
-
+pkg() { # the package names for apt, dnf and pacman, in that order
+  case "$pm" in
+    apt) echo "$1" ;;
+    dnf) echo "$2" ;;
+    pacman) echo "$3" ;;
+  esac
+}
 install_pkgs() {
   case "$pm" in
     pacman) run sudo pacman -S --needed --noconfirm "$@" ;;
-    apt) run sudo apt-get install -y "$@" ;;
+    apt) run sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y "$@" ;;
     dnf) run sudo dnf install -y "$@" ;;
   esac
 }
+gi_any() { # is one of these GObject libraries here: name version name version…
+  python3 -c '
+import sys, gi
+for name, version in zip(sys.argv[1::2], sys.argv[2::2]):
+    try:
+        gi.require_version(name, version)
+        break
+    except ValueError:
+        pass
+else:
+    raise SystemExit(1)' "$@" >/dev/null 2>&1
+}
+# The window is Quickshell's (the bar's own) where that is installed, otherwise
+# the extension's manager page in a WebKitGTK window.
+window_ok() { have quickshell || have qs || gi_any WebKit2 4.1 WebKit2 4.0; }
+# A package apart even where WebKitGTK is there already (Ubuntu Desktop). Linux
+# Mint has its own (XApp); DMS has the bar instead.
+tray_ok() { ((HAS_DMS)) || gi_any XApp 1.0 AyatanaAppIndicator3 0.1 AppIndicator3 0.1; }
 
-say "Checking packages"
-if have aria2c; then
-  note "aria2c         found"
-elif [[ -n "$pm" ]] && ask "aria2 is required. Install it with $pm?"; then
-  install_pkgs aria2
-else
-  echo "aria2 is required: install it with your package manager, then run this again." >&2
-  exit 1
-fi
+SERVICE_AUTOSTART="${XDG_CONFIG_HOME:-$HOME/.config}/autostart/aria-download-manager-service.desktop"
+HAS_DMS=0
+have dms && [[ -d "$HOME/.config/dms" ]] && HAS_DMS=1
+FIRST=1
+[[ -f "$UNIT" || -f "$SERVICE_AUTOSTART" ]] && FIRST=0
+
+needed=()
+have aria2c || needed+=($(pkg aria2 aria2 aria2))
+# Builds the manager from this checkout; without it the release build is used.
+have go || needed+=($(pkg golang-go golang go))
+window_ok || needed+=($(pkg "python3-gi gir1.2-webkit2-4.1" "python3-gobject webkit2gtk4.1" "python-gobject webkit2gtk-4.1"))
+tray_ok || needed+=($(pkg gir1.2-ayatanaappindicator3-0.1 "python3-gobject libayatana-appindicator-gtk3" "python-gobject libayatana-appindicator"))
 
 optional=()
-have qbittorrent-nox && note "qbittorrent-nox found" || optional+=(qbittorrent-nox)
-have ffmpeg && note "ffmpeg         found" || optional+=(ffmpeg)
-# The download-only VPN's WireGuard client; packaged on Arch.
-if have wireproxy; then
-  note "wireproxy      found"
-elif [[ "$pm" == pacman ]]; then
-  optional+=(wireproxy)
+if ((FIRST)) && [[ -n "$pm" ]]; then
+  have qbittorrent-nox || optional+=(qbittorrent-nox)
+  have ffmpeg || optional+=(ffmpeg)
+  # The download-only VPN's WireGuard client; packaged on Arch.
+  [[ "$pm" == pacman ]] && ! have wireproxy && optional+=(wireproxy)
+fi
+
+# ---------------------------------------------------------------- the questions
+# All of them, before anything is done. The optional packages and the default
+# app are asked about on the first install only.
+install=()
+if ((${#needed[@]})) && ask "Install what it needs with $pm (${needed[*]})?"; then
+  install+=("${needed[@]}")
+fi
+if ! have aria2c && ((!${#install[@]})); then
+  die "aria2 is required: install it with your package manager, then run this again."
 fi
 if ((${#optional[@]})); then
-  note "Optional: qbittorrent-nox gives torrents real per-file priorities;"
-  note "ffmpeg saves streamed video (HLS/DASH) from the page's Download button;"
-  note "wireproxy runs the VPN for downloads only (Settings → VPN)."
-  if [[ -n "$pm" ]] && ask "Install ${optional[*]} too?"; then
-    install_pkgs "${optional[@]}"
+  what=()
+  for p in "${optional[@]}"; do
+    case "$p" in
+      qbittorrent-nox) what+=("qbittorrent-nox: better torrents") ;;
+      ffmpeg) what+=("ffmpeg: streamed video") ;;
+      wireproxy) what+=("wireproxy: VPN for downloads") ;;
+    esac
+  done
+  list=$(printf ', %s' "${what[@]}")
+  ask "Install the optional extras too (${list:2})?" && install+=("${optional[@]}")
+fi
+MAKE_DEFAULT=0
+if ((FIRST)) && have xdg-mime; then
+  current=$(xdg-mime query default application/x-bittorrent 2>/dev/null || true)
+  if [[ "$current" != "$DESKTOP_ID" || "$(xdg-mime query default x-scheme-handler/magnet 2>/dev/null)" != "$DESKTOP_ID" ]]; then
+    ask "Open .torrent files and magnet links with it${current:+ (now: ${current%.desktop})}?" && MAKE_DEFAULT=1
   fi
+fi
+# The password too, so nothing stops halfway.
+if ((${#install[@]} && !DRY)); then
+  sudo -v || die "Could not get sudo for the packages; nothing was changed."
+fi
+
+VERSION=$(sed -n 's/^const Version = "\(.*\)"$/\1/p' internal/app/app.go)
+tell "Installing Aria Download Manager $VERSION…"
+
+# ---------------------------------------------------------------- packages
+if ((${#install[@]})); then
+  say "Installing packages"
+  # One that the distribution lacks must not keep the others out.
+  install_pkgs "${install[@]}" || for p in "${install[@]}"; do
+    install_pkgs "$p" || tell "Could not install $p."
+  done
+  ((DRY)) || have aria2c || die "aria2 is required and could not be installed; see $LOG"
 fi
 
 # ---------------------------------------------------------------- the manager
@@ -144,7 +237,6 @@ fi
 # toolchain go.mod asks for if the installed one is older); otherwise the
 # release build of this checkout's version.
 BIN="$ROOT/bin/aria-download-manager"
-VERSION=$(sed -n 's/^const Version = "\(.*\)"$/\1/p' internal/app/app.go)
 say "Installing the manager ($VERSION)"
 build() {
   run mkdir -p "$ROOT/bin"
@@ -162,28 +254,18 @@ download() {
   ((DRY)) && return 0
   have curl || return 1
   mkdir -p "$ROOT/bin"
-  curl -fL --progress-bar "$url" -o "$BIN.part" && chmod +x "$BIN.part" && mv "$BIN.part" "$BIN" && return 0
+  run curl -fsSL "$url" -o "$BIN.part" && chmod +x "$BIN.part" && mv "$BIN.part" "$BIN" && return 0
   rm -f "$BIN.part"
   return 1
 }
 if have go; then
-  note "building with $(go version | cut -d' ' -f3)"
   build
-elif [[ -n "$pm" ]] && ask "Go builds the manager here. Install it with $pm? (No: download the release build)"; then
-  case "$pm" in
-    pacman) install_pkgs go ;;
-    apt) install_pkgs golang-go ;;
-    dnf) install_pkgs golang ;;
-  esac
-  if have go || ((DRY)); then build; else download; fi
 elif ! download; then
-  echo "Could not get the manager: install Go (https://go.dev/dl) and run this again," >&2
-  echo "or put the release build from $RELEASES at $BIN." >&2
-  exit 1
+  die "Could not get the manager: install Go (https://go.dev/dl) and run this again," \
+      "or put the release build from $RELEASES at $BIN."
 fi
 if ((!DRY)) && ! "$BIN" -V >/dev/null 2>&1; then
-  echo "$BIN does not run on this machine." >&2
-  exit 1
+  die "$BIN does not run on this machine."
 fi
 
 if [[ ! -f config.yaml ]]; then
@@ -192,7 +274,6 @@ if [[ ! -f config.yaml ]]; then
 fi
 
 # ---------------------------------------------------------------- service
-SERVICE_AUTOSTART="${XDG_CONFIG_HOME:-$HOME/.config}/autostart/aria-download-manager-service.desktop"
 HAS_SYSTEMD=0
 have systemctl && systemctl --user show-environment >/dev/null 2>&1 && HAS_SYSTEMD=1
 if ((HAS_SYSTEMD)); then
@@ -240,18 +321,11 @@ run "$BIN" --install-native-host
 
 # ---------------------------------------------------------------- open handler
 say "Registering the .torrent / magnet handler"
-run "$BIN" --install-desktop-entry | sed -n -e '/^\(launcher\|desktop\) /s/^/    /p' -e '/\[dry-run\]/p'
-if have xdg-mime; then
-  current=$(xdg-mime query default application/x-bittorrent 2>/dev/null || true)
-  if [[ "$current" == "$DESKTOP_ID" && "$(xdg-mime query default x-scheme-handler/magnet 2>/dev/null)" == "$DESKTOP_ID" ]]; then
-    note "already the default for .torrent files and magnet links"
-  elif ask "Make it the default for .torrent files and magnet links${current:+ (now: $current)}?"; then
-    run xdg-mime default "$DESKTOP_ID" "${OPEN_TYPES[@]}"
-  fi
-fi
+run "$BIN" --install-desktop-entry
+((MAKE_DEFAULT)) && run xdg-mime default "$DESKTOP_ID" "${OPEN_TYPES[@]}"
 
 # ---------------------------------------------------------------- DankBar
-if have dms && [[ -d "$HOME/.config/dms" ]]; then
+if ((HAS_DMS)); then
   say "Installing the DankBar plugin"
   if [[ "$(readlink -f "$DMS_PLUGIN" 2>/dev/null)" == "$ROOT/dms-plugin" ]]; then
     note "already linked"
@@ -266,64 +340,10 @@ if have dms && [[ -d "$HOME/.config/dms" ]]; then
   else
     dms ipc call plugins enable ariaDownloadManager >/dev/null 2>&1 || true
   fi
-  note "Add it to the bar in DMS Settings → DankBar."
 fi
 
 # ---------------------------------------------------------------- the app
-# The manager window, on any desktop: the bar's own, run by Quickshell, where
-# that is installed; otherwise the extension's manager page in a WebKitGTK
-# window (app/aria-download-manager-window), from the distribution's packages.
 say "Installing the manager window as an app"
-webkit_ok() { python3 -c 'import gi; gi.require_version("WebKit2", "4.1")' >/dev/null 2>&1 ||
-  python3 -c 'import gi; gi.require_version("WebKit2", "4.0")' >/dev/null 2>&1; }
-if have quickshell || have qs; then
-  note "quickshell     found"
-elif webkit_ok; then
-  note "WebKitGTK      found"
-else
-  case "$pm" in
-    apt) webkit_pkgs=(python3-gi gir1.2-webkit2-4.1) ;;
-    dnf) webkit_pkgs=(python3-gobject webkit2gtk4.1) ;;
-    pacman) webkit_pkgs=(python-gobject webkit2gtk-4.1) ;;
-    *) webkit_pkgs=() ;;
-  esac
-  note "The window needs WebKitGTK and Python's GObject bindings (or Quickshell)."
-  if ((${#webkit_pkgs[@]})) && ask "Install ${webkit_pkgs[*]} with $pm?"; then
-    install_pkgs "${webkit_pkgs[@]}"
-  else
-    note "Without them the window cannot open; the manager and the browser"
-    note "extension work all the same."
-  fi
-fi
-# Its tray icon's library, a package apart even where WebKitGTK is there already
-# (Ubuntu Desktop). Linux Mint has its own (XApp); DMS has the bar instead.
-tray_ok() { python3 -c '
-import gi
-for name, version in (("XApp", "1.0"), ("AyatanaAppIndicator3", "0.1"), ("AppIndicator3", "0.1")):
-    try:
-        gi.require_version(name, version)
-        break
-    except ValueError:
-        pass
-else:
-    raise SystemExit(1)' >/dev/null 2>&1; }
-if [[ -L "$DMS_PLUGIN" ]]; then
-  :
-elif tray_ok; then
-  note "tray icon      found"
-else
-  case "$pm" in
-    apt) tray_pkgs=(python3-gi gir1.2-ayatanaappindicator3-0.1) ;;
-    dnf) tray_pkgs=(python3-gobject libayatana-appindicator-gtk3) ;;
-    pacman) tray_pkgs=(python-gobject libayatana-appindicator) ;;
-    *) tray_pkgs=() ;;
-  esac
-  if ((${#tray_pkgs[@]})) && ask "Install ${tray_pkgs[*]} with $pm, for the tray icon?"; then
-    install_pkgs "${tray_pkgs[@]}" || note "Could not install them; there is no tray icon until they are."
-  else
-    note "No tray icon without an AppIndicator library; closing the window quits the app."
-  fi
-fi
 if [[ -s "$FONT_DIR/MaterialSymbolsRounded.ttf" ]] || fc-list 2>/dev/null | grep -q "Material Symbols Rounded"; then
   note "icon font      found"
 elif ((DRY)); then
@@ -336,8 +356,7 @@ else
     have fc-cache && fc-cache -f "$FONT_DIR" >/dev/null 2>&1 || true
     note "icon font      installed to $FONT_DIR"
   else
-    note "Could not download the icon font (Material Symbols Rounded); the window"
-    note "shows no icons until it is installed. Run this again when online."
+    tell "Could not download the icon font; run this again when online, or the window has no icons."
   fi
 fi
 app_args=(--install-app)
@@ -346,23 +365,21 @@ app_args=(--install-app)
 if ((!AUTOSTART)) || [[ -L "$DMS_PLUGIN" ]]; then
   app_args+=(--no-autostart)
 fi
-if ((DRY)); then
-  run "$BIN" "${app_args[@]}"
-else
-  "$BIN" "${app_args[@]}" | sed 's/^/    /'
-fi
+run "$BIN" "${app_args[@]}"
 
 # ---------------------------------------------------------------- done
-say "Done. The manager runs now and at every login."
-note "Its window: \"Aria Download Manager\" in the app menu, or $ROOT/app/aria-download-manager-app"
-note "Last step, the browser extension:"
-note "  Firefox:  open the .xpi from $RELEASES"
-note "  Chromium: chrome://extensions → Developer mode → Load unpacked →"
-note "            $ROOT/extension, then run ./install.sh again (it registers"
-note "            the bridge for the extension it finds there)."
-note "  Restart the browser once afterwards."
-if ((HAS_SYSTEMD)); then
-  note "Status: systemctl --user status aria-download-manager"
+((DRY)) && exit 0
+if window_ok; then
+  tell "Done. Open \"Aria Download Manager\" from the app menu."
 else
-  note "Its log: ${XDG_STATE_HOME:-$HOME/.local/state}/aria-download-manager/manager.log"
+  tell "Done, but without a window: it needs WebKitGTK with Python's GObject bindings, or Quickshell."
 fi
+tray_ok || tell "No tray icon: it needs an AppIndicator library. Closing the window quits the app."
+if ((FIRST)); then
+  ((HAS_DMS)) && tell "Bar widget: add it in DMS Settings → DankBar."
+  tell "Browser extension, then restart the browser:"
+  tell "  Firefox   the .xpi from $RELEASES"
+  tell "  Chromium  chrome://extensions → Developer mode → Load unpacked → $ROOT/extension,"
+  tell "            then run ./install.sh again"
+fi
+exit 0
