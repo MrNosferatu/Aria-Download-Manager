@@ -60,7 +60,11 @@ else
   mkdir -p "$(dirname "$LOG")"
   : >"$LOG"
 fi
-tell() { printf '%s\n' "$*"; }
+TICKER=""
+tell() {
+  [[ -n "$TICKER" ]] && printf '\r\033[K'
+  printf '%s\n' "$*"
+}
 log() { if [[ "$LOG" == /dev/stdout ]]; then printf "$@"; else printf "$@" >>"$LOG"; fi; }
 say() { log '==> %s\n' "$*"; }
 note() { log '    %s\n' "$*"; }
@@ -70,9 +74,55 @@ run() {
   else "$@" >>"$LOG" 2>&1
   fi
 }
-die() { trap - EXIT; printf '%s\n' "$@" >&2; exit 1; }
+die() { trap - EXIT; step_end ✗; printf '%s\n' "$@" >&2; exit 1; }
+# A line for each step: while it runs, the seconds so far and the last thing its
+# command printed, so a slow step can be told from a stuck one.
+STEP=0
+STEPS=4
+STEP_TEXT=""
+step() {
+  step_end ✓
+  STEP=$((STEP + 1))
+  STEP_TEXT="[$STEP/$STEPS] $1"
+  STEP_START=$SECONDS
+  if [[ "$LOG" == /dev/stdout ]]; then
+    say "$STEP_TEXT"
+    STEP_TEXT=""
+    return
+  fi
+  say "$STEP_TEXT"
+  if [[ -t 1 ]]; then
+    tick &
+    TICKER=$!
+  else
+    printf '%s\n' "$STEP_TEXT…"
+  fi
+}
+tick() {
+  trap - EXIT
+  local cols last line
+  while :; do
+    cols=$(tput cols 2>/dev/null || echo 80)
+    last=$(tail -c 400 "$LOG" | tr '\r' '\n' | tr -cd '[:print:]\n' | sed '/^ *$/d' | tail -n 1)
+    [[ "$last" == "==>"* ]] && last=""
+    line="$STEP_TEXT… $((SECONDS - STEP_START))s${last:+  ${last#"${last%%[![:space:]]*}"}}"
+    printf '\r\033[K%s' "${line:0:cols-1}"
+    sleep 1
+  done
+}
+step_end() { # ✓ or ✗
+  [[ -n "$STEP_TEXT" ]] || return 0
+  if [[ -n "$TICKER" ]]; then
+    kill "$TICKER" 2>/dev/null
+    wait "$TICKER" 2>/dev/null || true
+    TICKER=""
+    printf '\r\033[K%s %s (%ss)\n' "$STEP_TEXT" "$1" "$((SECONDS - STEP_START))"
+  fi
+  STEP_TEXT=""
+}
 failed() {
   local status=$?
+  ((status)) && step_end ✗
   ((status)) || return 0
   if [[ "$LOG" != /dev/stdout ]]; then
     echo "Failed. The end of $LOG:" >&2
@@ -224,7 +274,8 @@ tell "Installing Aria Download Manager $VERSION…"
 
 # ---------------------------------------------------------------- packages
 if ((${#install[@]})); then
-  say "Installing packages"
+  STEPS=5
+  step "Installing packages"
   # One that the distribution lacks must not keep the others out.
   install_pkgs "${install[@]}" || for p in "${install[@]}"; do
     install_pkgs "$p" || tell "Could not install $p."
@@ -237,7 +288,7 @@ fi
 # toolchain go.mod asks for if the installed one is older); otherwise the
 # release build of this checkout's version.
 BIN="$ROOT/bin/aria-download-manager"
-say "Installing the manager ($VERSION)"
+if have go; then step "Building the manager"; else step "Downloading the manager"; fi
 build() {
   run mkdir -p "$ROOT/bin"
   run env CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o "$BIN" ./cmd/aria-download-manager
@@ -277,7 +328,7 @@ fi
 HAS_SYSTEMD=0
 have systemctl && systemctl --user show-environment >/dev/null 2>&1 && HAS_SYSTEMD=1
 if ((HAS_SYSTEMD)); then
-  say "Installing the systemd user service"
+  step "Starting the manager"
   unit_text=$(sed -e "s|^Documentation=.*|Documentation=file:$ROOT/README.md|" \
                   -e "s|^WorkingDirectory=.*|WorkingDirectory=$ROOT|" \
                   -e "s|^ExecStart=.*|ExecStart=$BIN|" \
@@ -297,7 +348,7 @@ if ((HAS_SYSTEMD)); then
 else
   # No systemd user session (OpenRC, runit, s6…): the desktop's autostart
   # starts the manager at login instead, and the app's launcher starts it now.
-  say "Starting the manager at login (no systemd user session)"
+  step "Starting the manager"
   if ((DRY)); then
     note "[dry-run] write $SERVICE_AUTOSTART"
   else
@@ -316,7 +367,7 @@ ENTRY
 fi
 
 # ---------------------------------------------------------------- browser bridge
-say "Registering the browser extension's bridge"
+step "Connecting the browser and file links"
 run "$BIN" --install-native-host
 
 # ---------------------------------------------------------------- open handler
@@ -343,7 +394,7 @@ if ((HAS_DMS)); then
 fi
 
 # ---------------------------------------------------------------- the app
-say "Installing the manager window as an app"
+step "Adding the window to the app menu"
 if [[ -s "$FONT_DIR/MaterialSymbolsRounded.ttf" ]] || fc-list 2>/dev/null | grep -q "Material Symbols Rounded"; then
   note "icon font      found"
 elif ((DRY)); then
@@ -369,6 +420,7 @@ run "$BIN" "${app_args[@]}"
 
 # ---------------------------------------------------------------- done
 ((DRY)) && exit 0
+step_end ✓
 if window_ok; then
   tell "Done. Open \"Aria Download Manager\" from the app menu."
 else
