@@ -75,8 +75,8 @@ run() {
   fi
 }
 die() { trap - EXIT; step_end ✗; printf '%s\n' "$@" >&2; exit 1; }
-# A line for each step: while it runs, the seconds so far and the last thing its
-# command printed, so a slow step can be told from a stuck one.
+# A line for each step: while it runs, a spinner and the last thing its command
+# printed, so a slow step can be told from a stuck one.
 STEP=0
 STEPS=4
 STEP_TEXT=""
@@ -84,7 +84,6 @@ step() {
   step_end ✓
   STEP=$((STEP + 1))
   STEP_TEXT="[$STEP/$STEPS] $1"
-  STEP_START=$SECONDS
   if [[ "$LOG" == /dev/stdout ]]; then
     say "$STEP_TEXT"
     STEP_TEXT=""
@@ -100,14 +99,14 @@ step() {
 }
 tick() {
   trap - EXIT
-  local cols last line
+  local cols last line spin='|/-\' i=0
   while :; do
     cols=$(tput cols 2>/dev/null || echo 80)
     last=$(tail -c 400 "$LOG" | tr '\r' '\n' | tr -cd '[:print:]\n' | sed '/^ *$/d' | tail -n 1)
     [[ "$last" == "==>"* ]] && last=""
-    line="$STEP_TEXT… $((SECONDS - STEP_START))s${last:+  ${last#"${last%%[![:space:]]*}"}}"
+    line="$STEP_TEXT ${spin:i++%4:1}${last:+  ${last#"${last%%[![:space:]]*}"}}"
     printf '\r\033[K%s' "${line:0:cols-1}"
-    sleep 1
+    sleep 0.2
   done
 }
 step_end() { # ✓ or ✗
@@ -116,7 +115,7 @@ step_end() { # ✓ or ✗
     kill "$TICKER" 2>/dev/null
     wait "$TICKER" 2>/dev/null || true
     TICKER=""
-    printf '\r\033[K%s %s (%ss)\n' "$STEP_TEXT" "$1" "$((SECONDS - STEP_START))"
+    printf '\r\033[K%s %s\n' "$STEP_TEXT" "$1"
   fi
   STEP_TEXT=""
 }
