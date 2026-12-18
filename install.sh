@@ -95,8 +95,8 @@ die() {
   (($#)) && printf '    %s\n' "$@" >&2
   exit 1
 }
-# A line for each step: while it runs, a spinner and the last thing its command
-# printed, so a slow step can be told from a stuck one.
+# A line for each step: while it runs, a spinner, and for packages how many
+# are done, so a slow step can be told from a stuck one.
 STEP_TEXT=""
 step() {
   step_end
@@ -109,16 +109,28 @@ step() {
     TICKER=$!
   fi
 }
+# How far the package manager is, from what it printed: dnf's "[3/23]",
+# pacman's "(3/23)", and apt's "Setting up" lines out of its "23 newly installed".
+progress() {
+  local last total
+  case "$pm" in
+    apt)
+      total=$(sed -n 's/.*[^0-9]\([0-9]*\) newly installed.*/\1/p' "$LOG" | tail -n 1)
+      last=$(grep -c '^Setting up ' "$LOG")
+      if [[ -n "$total" ]] && ((last)); then echo "$last of $total"
+      elif grep -q '^Get:' "$LOG"; then echo "downloading"
+      fi ;;
+    *)
+      last=$(tail -c 4000 "$LOG" | grep -oE '[[(] *[0-9]+/ *[0-9]+[])]' | tail -n 1 | tr -d '[]() ')
+      [[ -n "$last" ]] && echo "${last%/*} of ${last#*/}" ;;
+  esac
+}
 tick() {
   trap - EXIT
-  local cols room last i=0
+  local i=0 far=""
   while :; do
-    cols=$(tput cols 2>/dev/null || echo 80)
-    last=$(tail -c 400 "$LOG" 2>/dev/null | tr '\r' '\n' | tr -cd '[:print:]\n' | sed 's/^ *//; /^$/d' | tail -n 1)
-    [[ "$last" == "==>"* ]] && last=""
-    room=$((cols - ${#STEP_TEXT} - 7))
-    ((room > 0)) && last=${last:0:room} || last=""
-    printf '\r\033[K  %s %s  %s' "$CYAN${SPIN[i++ % ${#SPIN[@]}]}$RESET" "$STEP_TEXT" "$DIM$last$RESET"
+    [[ "$STEP_TEXT" == Packages ]] && ((i % 5 == 0)) && far=$(progress 2>/dev/null)
+    printf '\r\033[K  %s %s  %s' "$CYAN${SPIN[i++ % ${#SPIN[@]}]}$RESET" "$STEP_TEXT" "$DIM$far$RESET"
     sleep 0.1
   done
 }
