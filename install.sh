@@ -104,6 +104,7 @@ step() {
   [[ "$LOG" == /dev/stdout ]] && return
   STEP_TEXT=$1
   if [[ -t 1 ]]; then
+    printf '\033[?25l' # no cursor at the end of a line that keeps changing
     tick &
     TICKER=$!
   fi
@@ -127,7 +128,7 @@ step_end() { # bad: it failed
     kill "$TICKER" 2>/dev/null
     wait "$TICKER" 2>/dev/null || true
     TICKER=""
-    printf '\r\033[K'
+    printf '\r\033[K\033[?25h'
   fi
   if [[ "${1:-}" == bad ]]; then tell "$RED$BAD$RESET $STEP_TEXT"; else tell "$GREEN$OK$RESET $STEP_TEXT"; fi
   STEP_TEXT=""
