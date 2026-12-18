@@ -103,7 +103,10 @@ fi
 # otherwise the browser extension's manager page in a WebKitGTK window, which
 # every desktop can have from its own packages.
 if [[ -z "$QS" ]]; then
-  ((AT_LOGIN)) && exit 0
+  # At login: its tray icon, window closed (it exits when there is no tray).
+  if ((AT_LOGIN)); then
+    ARIA_APP_HIDDEN=1 exec "$APP/aria-download-manager-window" 2>/dev/null
+  fi
   "$APP/aria-download-manager-window"
   status=$?
   if ((status == 3)); then

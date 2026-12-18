@@ -11,6 +11,7 @@ Needs Python's GObject bindings and WebKitGTK's (python3-gi and
 gir1.2-webkit2-4.1 on Debian, Ubuntu and Mint; python3-gobject and
 webkit2gtk4.1 on Fedora; python-gobject and webkit2gtk-4.1 on Arch).
 Started by app/aria-download-manager-app. Exits with 3 when they are missing.
+Its tray icon is aria_tray.py; ARIA_APP_HIDDEN=1 starts it there, window closed.
 """
 import json
 import os
@@ -35,6 +36,9 @@ try:
 except (ImportError, ValueError) as err:
     print(f"aria-download-manager-window: missing {err}", file=sys.stderr)
     sys.exit(3)
+
+sys.dont_write_bytecode = True  # no __pycache__ in the checkout
+import aria_tray  # noqa: E402
 
 APP_ID = "io.github.mrnosferatu.AriaDownloadManager"
 ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
@@ -170,6 +174,8 @@ class Window(Gtk.ApplicationWindow):
 
         self.link = Link(self.deliver)
         self.connect("destroy", lambda *_: self.link.close())
+        # With a tray icon to come back to, closing only hides it.
+        self.connect("delete-event", lambda *_: app.tray.available and (self.hide() or True))
         self.view.load_uri(GLib.filename_to_uri(PAGE, None) + (sys.argv[1] if len(sys.argv) > 1 else ""))
 
     def ours(self):
@@ -216,12 +222,28 @@ class App(Gtk.Application):
     def __init__(self):
         super().__init__(application_id=APP_ID, flags=Gio.ApplicationFlags.FLAGS_NONE)
         self.window = None
+        self.tray = None
 
     def do_activate(self):
-        if self.window is None:
+        first = self.window is None
+        if first:
+            self.hold()  # lives on in the tray with the window closed
+            self.tray = aria_tray.Tray(SOCKET, show=self.show_window, hide=lambda: self.window.hide(),
+                                       visible=lambda: bool(self.window and self.window.get_visible()),
+                                       quit=self.quit)
             self.window = Window(self)
+            self.window.connect("hide", lambda *_: self.tray.refresh())
+            self.window.connect("destroy", lambda *_: self.quit())
+            if os.environ.get("ARIA_APP_HIDDEN") == "1":
+                if not self.tray.available:
+                    self.quit()  # at login with nowhere to sit: nothing to do
+                return
+        self.show_window()
+
+    def show_window(self):
         self.window.show_all()
         self.window.present()
+        self.tray.refresh()
 
 
 if __name__ == "__main__":

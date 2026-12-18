@@ -78,8 +78,8 @@ app menu. Which window it is depends on what is installed:
   page in a window of its own, through WebKitGTK. The installer offers its
   packages: `python3-gi gir1.2-webkit2-4.1` (Debian, Ubuntu, Mint),
   `python3-gobject webkit2gtk4.1` (Fedora), `python-gobject webkit2gtk-4.1`
-  (Arch). It talks to the manager over its socket, as the extension does; it
-  has no tray icon.
+  (Arch). It talks to the manager over its socket, as the extension does, and
+  has the same tray icon (Linux Mint's own, or an AppIndicator elsewhere).
 
 From a terminal:
 
