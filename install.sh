@@ -280,7 +280,8 @@ MAKE_DEFAULT=0
 if ((FIRST)) && have xdg-mime; then
   current=$(xdg-mime query default application/x-bittorrent 2>/dev/null || true)
   if [[ "$current" != "$DESKTOP_ID" || "$(xdg-mime query default x-scheme-handler/magnet 2>/dev/null)" != "$DESKTOP_ID" ]]; then
-    ask "Open .torrent files and magnet links with it?" "${current:+now: ${current%.desktop}}" && MAKE_DEFAULT=1
+    now=${current:-no app}
+    ask "Open .torrent files and magnet links with it?" "now: ${now%.desktop}" && MAKE_DEFAULT=1
   fi
 fi
 # The password too, so nothing stops halfway.
