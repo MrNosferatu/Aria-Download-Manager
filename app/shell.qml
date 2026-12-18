@@ -30,27 +30,64 @@ ShellRoot {
         // to it ends the app. Either way the manager keeps downloading.
         onVisibleChanged: {
             ToastService.windowShown = visible
-            if (!visible && !(tray.item && tray.item.available))
+            if (!visible && !(tray.item && tray.item.available) && !helper.ready)
                 Qt.quit()
+            helper.tellWindow()
         }
 
         Toasts {}
     }
 
     //: Loaded apart: its Qt.labs.platform module is a package of its own on
-    //: some distributions, and without it only the tray icon is missing.
+    //: some distributions. Without it the icon is the WebKitGTK window's.
     Loader {
         id: tray
 
         source: "Tray.qml"
         onStatusChanged: {
             if (status === Loader.Error)
-                console.warn("no tray icon: Qt.labs.platform is not installed")
+                helper.running = true
         }
         onLoaded: {
             item.service = Aria2Service
             item.window = win
             item.quitRequested.connect(Qt.quit)
+        }
+    }
+
+    //: The other tray icon (aria_tray.py), in a process of its own.
+    Process {
+        id: helper
+
+        property bool ready: false
+
+        function tellWindow() {
+            if (ready)
+                write(win.visible ? "visible\n" : "hidden\n")
+        }
+
+        command: ["python3", "-B", Quickshell.shellPath("aria_tray.py")]
+        stdinEnabled: true
+        stdout: SplitParser {
+            onRead: line => {
+                if (line === "ready") {
+                    helper.ready = true
+                    helper.tellWindow()
+                } else if (line === "show") {
+                    win.show()
+                } else if (line === "hide") {
+                    win.hide()
+                } else if (line === "quit") {
+                    Qt.quit()
+                }
+            }
+        }
+        onExited: code => {
+            ready = false
+            console.warn("no tray icon: neither Qt.labs.platform nor an AppIndicator library works here (" + code + ")")
+            // Nothing left to bring the window back with.
+            if (!win.visible)
+                Qt.quit()
         }
     }
 

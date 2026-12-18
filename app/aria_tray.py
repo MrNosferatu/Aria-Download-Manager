@@ -5,11 +5,17 @@ XApp's status icon where there is one (Linux Mint: a click opens the window, a
 middle click halts transfers), otherwise an AppIndicator (Ubuntu, KDE, most
 others: a click opens the menu). Neither installed: no tray, and closing the
 window ends the app as before.
+
+Run as a program it is the tray of Quickshell's window where Qt.labs.platform
+is missing (shell.qml starts it): it prints "ready", then "show", "hide" and
+"quit" as they are chosen, reads "visible" or "hidden" as the window changes,
+and ends when its input closes. Exits with 3 when there is no tray library.
 """
 import json
 import os
 import socket
 import subprocess
+import sys
 import threading
 
 import gi
@@ -202,3 +208,42 @@ class Tray:
         # The launcher stops the manager as the service, so it stays stopped.
         subprocess.Popen([LAUNCHER, "--exit"], start_new_session=True)
         self.quit()
+
+
+def main():
+    if not Gtk.init_check(None)[0]:
+        return 3
+    socket_path = os.environ.get("ARIA_DOWNLOAD_MANAGER_SOCKET") or os.path.join(
+        os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}", "aria-download-manager.sock")
+    shown = [False]
+
+    def tell(word):
+        try:
+            print(word, flush=True)
+        except OSError:
+            Gtk.main_quit()
+
+    tray = Tray(socket_path, show=lambda: tell("show"), hide=lambda: tell("hide"),
+                visible=lambda: shown[0], quit=lambda: tell("quit"))
+    if not tray.available:
+        return 3
+
+    def took(word):
+        shown[0] = word == "visible"
+        tray.refresh()
+        return False
+
+    def listen():
+        for line in sys.stdin:
+            GLib.idle_add(took, line.strip())
+        GLib.idle_add(Gtk.main_quit)
+
+    tell("ready")
+    threading.Thread(target=listen, daemon=True).start()
+    Gtk.main()
+    return 0
+
+
+if __name__ == "__main__":
+    GLib.set_prgname("aria-download-manager-app")
+    sys.exit(main())
