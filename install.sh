@@ -113,7 +113,7 @@ tick() {
   local cols room last i=0
   while :; do
     cols=$(tput cols 2>/dev/null || echo 80)
-    last=$(tail -c 400 "$LOG" | tr '\r' '\n' | tr -cd '[:print:]\n' | sed 's/^ *//; /^$/d' | tail -n 1)
+    last=$(tail -c 400 "$LOG" 2>/dev/null | tr '\r' '\n' | tr -cd '[:print:]\n' | sed 's/^ *//; /^$/d' | tail -n 1)
     [[ "$last" == "==>"* ]] && last=""
     room=$((cols - ${#STEP_TEXT} - 7))
     ((room > 0)) && last=${last:0:room} || last=""
@@ -434,6 +434,26 @@ if ((!AUTOSTART)) || [[ -L "$DMS_PLUGIN" ]]; then
   app_args+=(--no-autostart)
 fi
 run "$BIN" "${app_args[@]}"
+
+# The tray icon now, not only from the next login on; one that runs already is
+# started again, so it is this version's. Only when it is set to start at login
+# and there is a desktop to show it on.
+LOGIN_ENTRY="${XDG_CONFIG_HOME:-$HOME/.config}/autostart/aria-download-manager-app.desktop"
+if ((!HAS_DMS)) && [[ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]] && window_ok && tray_ok &&
+  { ((DRY)) || ! grep -qsE '^(Hidden=true|X-GNOME-Autostart-enabled=false)' "$LOGIN_ENTRY"; }; then
+  step "Tray icon"
+  run "$ROOT/app/aria-download-manager-app" --quit
+  if ((DRY)); then
+    note "[dry-run] $ROOT/app/aria-download-manager-app --at-login"
+  else
+    setsid "$ROOT/app/aria-download-manager-app" --at-login </dev/null >/dev/null 2>&1 &
+    tray_pid=$!
+    sleep 3
+    if ! kill -0 "$tray_pid" 2>/dev/null && ! wait "$tray_pid"; then
+      warn "The tray icon did not start; try $ROOT/app/aria-download-manager-app"
+    fi
+  fi
+fi
 
 # ---------------------------------------------------------------- done
 ((DRY)) && exit 0

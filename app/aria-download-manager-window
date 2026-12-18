@@ -11,13 +11,16 @@ Needs Python's GObject bindings and WebKitGTK's (python3-gi and
 gir1.2-webkit2-4.1 on Debian, Ubuntu and Mint; python3-gobject and
 webkit2gtk4.1 on Fedora; python-gobject and webkit2gtk-4.1 on Arch).
 Started by app/aria-download-manager-app. Exits with 3 when they are missing.
-Its tray icon is aria_tray.py; ARIA_APP_HIDDEN=1 starts it there, window closed.
+Its tray icon is aria_tray.py; ARIA_APP_HIDDEN=1 starts it there, window closed
+(and does nothing when it runs already). --quit ends the running one.
 """
 import json
 import os
+import signal
 import socket
 import sys
 import threading
+import time
 
 try:
     import gi
@@ -246,7 +249,28 @@ class App(Gtk.Application):
         self.tray.refresh()
 
 
+def quit_running():
+    """End the running window and tray, whichever version it is."""
+    def ask(method, kind):
+        return bus.call_sync("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", method,
+                             GLib.Variant("(s)", (APP_ID,)), GLib.VariantType(kind), 0, 2000, None).unpack()[0]
+    try:
+        bus = Gio.bus_get_sync(Gio.BusType.SESSION)
+        if not ask("NameHasOwner", "(b)"):
+            return
+        os.kill(ask("GetConnectionUnixProcessID", "(u)"), signal.SIGTERM)
+        for _ in range(30):
+            if not ask("NameHasOwner", "(b)"):
+                return
+            time.sleep(0.1)
+    except (GLib.Error, OSError) as err:
+        print(f"could not end the running window: {err}", file=sys.stderr)
+
+
 if __name__ == "__main__":
+    if sys.argv[1:] == ["--quit"]:
+        quit_running()
+        sys.exit(0)
     # The app menu entry's name, so the taskbar files the window under it.
     GLib.set_prgname("aria-download-manager-app")
     Gdk.set_program_class("aria-download-manager-app")
@@ -254,4 +278,8 @@ if __name__ == "__main__":
     if not os.path.exists(PAGE):
         print(f"aria-download-manager-window: no manager page at {PAGE}", file=sys.stderr)
         sys.exit(2)
-    sys.exit(App().run([sys.argv[0]]))
+    app = App()
+    # At login with one running already: a second start would open its window.
+    if os.environ.get("ARIA_APP_HIDDEN") == "1" and app.register(None) and app.get_is_remote():
+        sys.exit(0)
+    sys.exit(app.run([sys.argv[0]]))
