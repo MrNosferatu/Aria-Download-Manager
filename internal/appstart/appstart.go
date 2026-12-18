@@ -76,7 +76,7 @@ func entry(atLogin, hidden bool) string {
 		"GenericName=Download Manager",
 		"Comment=Downloads, torrents and the automatic actions of Aria Download Manager",
 		exec, "Icon=folder-download", "Terminal=false", "Categories=Network;FileTransfer;",
-		"StartupNotify=false"}
+		"StartupNotify=false", "StartupWMClass=aria-download-manager-app"}
 	if atLogin {
 		tf := func(b bool) string {
 			if b {

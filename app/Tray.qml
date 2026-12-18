@@ -10,8 +10,8 @@ import "./plugin/lib/Fmt.js" as Fmt
 Platform.SystemTrayIcon {
     id: tray
 
-    required property var service
-    required property var window
+    property var service
+    property var window
 
     signal quitRequested
 

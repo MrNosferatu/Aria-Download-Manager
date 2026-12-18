@@ -30,19 +30,28 @@ ShellRoot {
         // to it ends the app. Either way the manager keeps downloading.
         onVisibleChanged: {
             ToastService.windowShown = visible
-            if (!visible && !tray.available)
+            if (!visible && !(tray.item && tray.item.available))
                 Qt.quit()
         }
 
         Toasts {}
     }
 
-    Tray {
+    //: Loaded apart: its Qt.labs.platform module is a package of its own on
+    //: some distributions, and without it only the tray icon is missing.
+    Loader {
         id: tray
 
-        service: Aria2Service
-        window: win
-        onQuitRequested: Qt.quit()
+        source: "Tray.qml"
+        onStatusChanged: {
+            if (status === Loader.Error)
+                console.warn("no tray icon: Qt.labs.platform is not installed")
+        }
+        onLoaded: {
+            item.service = Aria2Service
+            item.window = win
+            item.quitRequested.connect(Qt.quit)
+        }
     }
 
     //: `quickshell ipc -p <app> call aria open` from a second launch: one

@@ -67,11 +67,21 @@ use a native package.
 
 ### The manager window
 
-The DankBar widget's manager, as an app of its own on any desktop (GNOME, KDE,
-Xfce, Hyprland, Sway, niri…, Wayland or X11). It needs
-[Quickshell](https://quickshell.org/docs/guide/install-setup) (the `quickshell`
-package on Arch, NixOS, Fedora COPR, Gentoo GURU); the installer also fetches
-its icon font. Open *Aria Download Manager* from the app menu, or:
+The manager as an app of its own on any desktop (Cinnamon, GNOME, KDE, Xfce,
+Hyprland, Sway, niri…, Wayland or X11). Open *Aria Download Manager* from the
+app menu. Which window it is depends on what is installed:
+
+- With [Quickshell](https://quickshell.org/docs/guide/install-setup) (the
+  `quickshell` package on Arch, NixOS, Fedora COPR, Gentoo GURU): the DankBar
+  widget's own window, with a tray icon. The installer also fetches its icon font.
+- Without it (Linux Mint, Ubuntu, Debian…): the browser extension's manager
+  page in a window of its own, through WebKitGTK. The installer offers its
+  packages: `python3-gi gir1.2-webkit2-4.1` (Debian, Ubuntu, Mint),
+  `python3-gobject webkit2gtk4.1` (Fedora), `python-gobject webkit2gtk-4.1`
+  (Arch). It talks to the manager over its socket, as the extension does; it
+  has no tray icon.
+
+From a terminal:
 
 ```sh
 app/aria-download-manager-app               # open it, or raise the open one
@@ -83,7 +93,7 @@ It starts the manager first if it is not running. With DankMaterialShell
 running and the widget on its bar, the menu entry and the launcher open the
 bar's own window instead: there is one window either way.
 
-Elsewhere it puts an icon in the **system tray**, the bar widget's stand-in:
+Elsewhere, Quickshell's window puts an icon in the **system tray**, the bar widget's stand-in:
 its tooltip shows the speeds and how many are active, a green dot marks
 downloads that finished while the window was closed, a click opens or hides the
 window, a middle click halts or resumes transfers, and its menu has *Halt
@@ -184,7 +194,7 @@ Everything is editable in the UI; it is stored in `config.yaml` (created from
 | --- | --- |
 | Extension: "the native host is not installed" | run `./install.sh` (or `bin/aria-download-manager --install-native-host`), restart the browser |
 | "Aria Download Manager is not running" | `systemctl --user status aria-download-manager`; logs with `journalctl --user -u aria-download-manager` (without systemd: `~/.local/state/aria-download-manager/manager.log`) |
-| The manager window does not open | `quickshell` is not installed, or run `quickshell -p app` from the checkout to see its errors |
+| The manager window does not open | run `app/aria-download-manager-app` from a terminal to see why: WebKitGTK missing (install the packages above), or `quickshell -p app` shows Quickshell's errors |
 | The window shows no icons | the icon font is missing: run `./install.sh` again while online |
 | `aria2c exited during startup` | usually a bad option in `aria2.options`; see `~/.local/share/aria-download-manager/aria2.log` |
 | A download still lands in the browser | capture is off, the site is excluded in Settings, or it is a `blob:`/`data:` URL aria2 cannot fetch |
@@ -227,7 +237,8 @@ internal/               the manager: API, socket, aria2 and qBittorrent, rules, 
 tools/                  render-ui (the manager page, offline) and android-ui (emulator driver)
 extension/              browser extension (Firefox + Chromium, MV3) and the manager page
 dms-plugin/             DankMaterialShell widget, and the manager window's QML
-app/                    the manager window as an app: Quickshell config with stand-ins for DMS
+app/                    the manager window as an app: Quickshell config with stand-ins for DMS,
+                        and aria-download-manager-window (WebKitGTK, without Quickshell)
 systemd/                user service template (install.sh fills in the paths)
 tests/android/          end to end against the Android agent in an emulator
 relay/                  the relay's service file and setup

@@ -1,0 +1,235 @@
+#!/usr/bin/env python3
+"""Aria Download Manager's window on any Linux desktop, Quickshell or not.
+
+The browser extension's manager page (extension/manager/), shown by WebKitGTK.
+The page talks to the manager through the browser's native messaging; here a
+stand-in for that port carries the same messages straight to the manager's
+Unix socket, so the page runs unchanged and the manager still has no network
+port.
+
+Needs Python's GObject bindings and WebKitGTK's (python3-gi and
+gir1.2-webkit2-4.1 on Debian, Ubuntu and Mint; python3-gobject and
+webkit2gtk4.1 on Fedora; python-gobject and webkit2gtk-4.1 on Arch).
+Started by app/aria-download-manager-app. Exits with 3 when they are missing.
+"""
+import json
+import os
+import socket
+import sys
+import threading
+
+try:
+    import gi
+
+    for version in ("4.1", "4.0"):
+        try:
+            gi.require_version("WebKit2", version)
+            break
+        except ValueError:
+            continue
+    else:
+        raise ImportError("WebKit2GTK")
+    gi.require_version("Gtk", "3.0")
+    gi.require_version("Gdk", "3.0")
+    from gi.repository import Gdk, Gio, GLib, Gtk, WebKit2
+except (ImportError, ValueError) as err:
+    print(f"aria-download-manager-window: missing {err}", file=sys.stderr)
+    sys.exit(3)
+
+APP_ID = "io.github.mrnosferatu.AriaDownloadManager"
+ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+PAGE = os.path.join(ROOT, "extension", "manager", "index.html")
+PAGE_DIR = os.path.join(ROOT, "extension") + os.sep
+SOCKET = os.environ.get("ARIA_DOWNLOAD_MANAGER_SOCKET") or os.path.join(
+    os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}", "aria-download-manager.sock")
+
+# Before the page's own scripts: what lib/link.js and app.js look for in an
+# extension, as far as the manager page uses it. Storage and cookies stay
+# absent, which the page already reads as "not inside the extension".
+SHIM = r"""
+(() => {
+  const heard = new Set();
+  const post = (m) => window.webkit.messageHandlers.adm.postMessage(JSON.stringify(m));
+  const port = {
+    postMessage: (m) => post({ send: m }),
+    disconnect: () => post({ close: true }),
+    onMessage: { addListener: (f) => heard.add(f) },
+    onDisconnect: { addListener: () => {} },
+  };
+  window.__admReceive = (line) => {
+    const m = JSON.parse(line);
+    for (const f of heard) f(m);
+  };
+  globalThis.browser = { runtime: { connectNative: () => port, sendMessage: () => Promise.resolve() } };
+})();
+"""
+
+
+class Link:
+    """The page's native port: requests to the socket, replies and frames back."""
+
+    def __init__(self, deliver):
+        self.deliver = deliver  # called on the GTK thread with one JSON line
+        self.sock = None
+        self.pending = set()
+        self.lock = threading.Lock()
+
+    def _to_page(self, obj):
+        line = obj if isinstance(obj, str) else json.dumps(obj)
+        GLib.idle_add(lambda: self.deliver(line) and False)
+
+    def _fail(self, rid, message):
+        self._to_page({"id": rid, "status": 503, "body": {"ok": False, "error": message}})
+
+    def send(self, message):
+        rid = message.get("id")
+        with self.lock:
+            sock = self.sock
+            if sock is None:
+                try:
+                    sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+                    sock.connect(SOCKET)
+                except FileNotFoundError:
+                    self._fail(rid, f"Aria Download Manager is not running (no socket at {SOCKET})")
+                    return
+                except OSError as err:
+                    self._fail(rid, f"cannot reach Aria Download Manager at {SOCKET}: {err.strerror or err}")
+                    return
+                self.sock = sock
+                threading.Thread(target=self._pump, args=(sock,), daemon=True).start()
+            self.pending.add(json.dumps(rid))
+        try:
+            sock.sendall(json.dumps(message).encode() + b"\n")
+        except OSError as err:
+            with self.lock:
+                self.pending.discard(json.dumps(rid))
+            self._fail(rid, f"lost Aria Download Manager: {err.strerror or err}")
+
+    def _pump(self, sock):
+        reader = sock.makefile("rb")
+        try:
+            for raw in reader:
+                line = raw.decode("utf-8", "replace").rstrip("\n")
+                try:
+                    rid = json.loads(line).get("id")
+                except (ValueError, AttributeError):
+                    continue
+                with self.lock:
+                    self.pending.discard(json.dumps(rid))
+                self._to_page(line)
+        except OSError:
+            pass
+        with self.lock:
+            if self.sock is sock:
+                self.sock = None
+            left, self.pending = self.pending, set()
+        sock.close()
+        for rid in left:
+            self._fail(json.loads(rid), "Aria Download Manager closed the connection")
+        # A live stream ends with the connection: the page asks again later.
+        self._to_page({"event": "disconnected", "data": None})
+
+    def close(self):
+        with self.lock:
+            sock, self.sock = self.sock, None
+        if sock is not None:
+            try:
+                sock.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+
+
+def open_outside(uri):
+    """A link out of the manager (a site, a file) opens in its own app."""
+    try:
+        Gio.AppInfo.launch_default_for_uri(uri, None)
+    except GLib.Error as err:
+        print(f"could not open {uri}: {err.message}", file=sys.stderr)
+
+
+class Window(Gtk.ApplicationWindow):
+    def __init__(self, app):
+        super().__init__(application=app, title="Aria Download Manager")
+        self.set_default_size(1120, 820)
+        self.set_icon_name("folder-download")
+
+        content = WebKit2.UserContentManager()
+        content.add_script(WebKit2.UserScript(
+            SHIM, WebKit2.UserContentInjectedFrames.TOP_FRAME,
+            WebKit2.UserScriptInjectionTime.START, [f"file://{PAGE_DIR}*"], None))
+        content.register_script_message_handler("adm")
+        content.connect("script-message-received::adm", self.on_message)
+
+        self.view = WebKit2.WebView.new_with_user_content_manager(content)
+        settings = self.view.get_settings()
+        settings.set_property("allow-file-access-from-file-urls", True)
+        settings.set_property("enable-developer-extras", bool(os.environ.get("ADM_WINDOW_DEVTOOLS")))
+        self.view.connect("decide-policy", self.on_policy)
+        self.view.connect("create", self.on_create)
+        self.add(self.view)
+
+        self.link = Link(self.deliver)
+        self.connect("destroy", lambda *_: self.link.close())
+        self.view.load_uri(GLib.filename_to_uri(PAGE, None) + (sys.argv[1] if len(sys.argv) > 1 else ""))
+
+    def ours(self):
+        uri = self.view.get_uri() or ""
+        return uri.startswith(f"file://{PAGE_DIR}")
+
+    def on_message(self, _content, result):
+        if not self.ours():
+            return
+        value = result.get_js_value() if hasattr(result, "get_js_value") else result
+        try:
+            message = json.loads(value.to_string())
+        except ValueError:
+            return
+        if "send" in message and isinstance(message["send"], dict):
+            self.link.send(message["send"])
+        elif message.get("close"):
+            self.link.close()
+
+    def deliver(self, line):
+        script = f"window.__admReceive && window.__admReceive({json.dumps(line)})"
+        if hasattr(self.view, "evaluate_javascript"):
+            self.view.evaluate_javascript(script, -1, None, None, None, None, None)
+        else:
+            self.view.run_javascript(script, None, None, None)
+        return False
+
+    def on_policy(self, _view, decision, kind):
+        if kind != WebKit2.PolicyDecisionType.NAVIGATION_ACTION:
+            return False
+        uri = decision.get_navigation_action().get_request().get_uri()
+        if uri.startswith(f"file://{PAGE_DIR}") or uri.startswith("about:"):
+            return False
+        decision.ignore()
+        open_outside(uri)
+        return True
+
+    def on_create(self, _view, action):
+        open_outside(action.get_request().get_uri())
+        return None
+
+
+class App(Gtk.Application):
+    def __init__(self):
+        super().__init__(application_id=APP_ID, flags=Gio.ApplicationFlags.FLAGS_NONE)
+        self.window = None
+
+    def do_activate(self):
+        if self.window is None:
+            self.window = Window(self)
+        self.window.show_all()
+        self.window.present()
+
+
+if __name__ == "__main__":
+    # The app menu entry's name, so the taskbar files the window under it.
+    GLib.set_prgname("aria-download-manager-app")
+    Gdk.set_program_class("aria-download-manager-app")
+    GLib.set_application_name("Aria Download Manager")
+    if not os.path.exists(PAGE):
+        print(f"aria-download-manager-window: no manager page at {PAGE}", file=sys.stderr)
+        sys.exit(2)
+    sys.exit(App().run([sys.argv[0]]))

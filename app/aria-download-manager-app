@@ -13,9 +13,11 @@
 #                                         login or launch
 #   aria-download-manager-app --manager-only  start the manager if needed, no window
 #
-# Needs Quickshell (https://quickshell.org) for the window; the manager itself
-# does not. The manager is started through its systemd user service when that
-# is installed, otherwise straight from this checkout (run.sh).
+# The window is Quickshell's (https://quickshell.org) where it is installed,
+# otherwise WebKitGTK's (aria-download-manager-window), which any distribution
+# packages. The manager itself needs neither: it is started through its
+# systemd user service when that is installed, otherwise straight from this
+# checkout (run.sh).
 set -uo pipefail
 
 APP=$(dirname "$(readlink -f "$0")")
@@ -97,10 +99,22 @@ elif [[ "$(dms_call showWindow)" == *"shown window"* ]]; then
 fi
 
 # ---- the window ---------------------------------------------------------------
+# Quickshell's when it is installed (the bar's own window, with a tray icon);
+# otherwise the browser extension's manager page in a WebKitGTK window, which
+# every desktop can have from its own packages.
 if [[ -z "$QS" ]]; then
   ((AT_LOGIN)) && exit 0
-  say "Quickshell is not installed" "The window needs it: install the 'quickshell' package (Arch, Fedora, NixOS, Gentoo…) from https://quickshell.org. The manager is running and the browser extension works without it."
-  exit 1
+  "$APP/aria-download-manager-window"
+  status=$?
+  if ((status == 3)); then
+    if have apt-get; then pkgs="python3-gi gir1.2-webkit2-4.1"
+    elif have dnf; then pkgs="python3-gobject webkit2gtk4.1"
+    elif have pacman; then pkgs="python-gobject webkit2gtk-4.1"
+    else pkgs="Python's GObject bindings and WebKitGTK 4.1"
+    fi
+    say "The window needs WebKitGTK" "Install: $pkgs (or run ./install.sh again). The manager is running, and the browser extension works without it."
+  fi
+  exit "$status"
 fi
 
 # At login: in the tray, window closed (and nothing more if it already runs).

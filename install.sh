@@ -270,15 +270,30 @@ if have dms && [[ -d "$HOME/.config/dms" ]]; then
 fi
 
 # ---------------------------------------------------------------- the app
-# The same manager window as the bar's, on any desktop: app/ run by Quickshell.
+# The manager window, on any desktop: the bar's own, run by Quickshell, where
+# that is installed; otherwise the extension's manager page in a WebKitGTK
+# window (app/aria-download-manager-window), from the distribution's packages.
 say "Installing the manager window as an app"
+webkit_ok() { python3 -c 'import gi; gi.require_version("WebKit2", "4.1")' >/dev/null 2>&1 ||
+  python3 -c 'import gi; gi.require_version("WebKit2", "4.0")' >/dev/null 2>&1; }
 if have quickshell || have qs; then
   note "quickshell     found"
+elif webkit_ok; then
+  note "WebKitGTK      found"
 else
-  note "Quickshell is not installed, so the window cannot open yet. Install the"
-  note "'quickshell' package (Arch, Fedora COPR, NixOS, Gentoo GURU; see"
-  note "https://quickshell.org/docs/guide/install-setup), then open the app from"
-  note "the menu. The manager and the browser extension work without it."
+  case "$pm" in
+    apt) webkit_pkgs=(python3-gi gir1.2-webkit2-4.1) ;;
+    dnf) webkit_pkgs=(python3-gobject webkit2gtk4.1) ;;
+    pacman) webkit_pkgs=(python-gobject webkit2gtk-4.1) ;;
+    *) webkit_pkgs=() ;;
+  esac
+  note "The window needs WebKitGTK and Python's GObject bindings (or Quickshell)."
+  if ((${#webkit_pkgs[@]})) && ask "Install ${webkit_pkgs[*]} with $pm?"; then
+    install_pkgs "${webkit_pkgs[@]}"
+  else
+    note "Without them the window cannot open; the manager and the browser"
+    note "extension work all the same."
+  fi
 fi
 if [[ -s "$FONT_DIR/MaterialSymbolsRounded.ttf" ]] || fc-list 2>/dev/null | grep -q "Material Symbols Rounded"; then
   note "icon font      found"
