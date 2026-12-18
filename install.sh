@@ -60,11 +60,24 @@ else
   mkdir -p "$(dirname "$LOG")"
   : >"$LOG"
 fi
+# Colours on a terminal only (and not with NO_COLOR), symbols where the locale
+# has them.
+BOLD="" DIM="" RED="" GREEN="" YELLOW="" CYAN="" RESET=""
+if [[ -t 1 && -z "${NO_COLOR:-}" && "${TERM:-dumb}" != dumb ]]; then
+  BOLD=$'\033[1m' DIM=$'\033[2m' RED=$'\033[31m' GREEN=$'\033[32m'
+  YELLOW=$'\033[33m' CYAN=$'\033[36m' RESET=$'\033[0m'
+fi
+if [[ "$(locale charmap 2>/dev/null)" == UTF-8 ]]; then
+  OK=✓ BAD=✗ SPIN=(⠋ ⠙ ⠹ ⠸ ⠼ ⠴ ⠦ ⠧ ⠇ ⠏)
+else
+  OK=+ BAD=x SPIN=('|' / - '\')
+fi
 TICKER=""
 tell() {
   [[ -n "$TICKER" ]] && printf '\r\033[K'
-  printf '%s\n' "$*"
+  printf '  %s\n' "$*"
 }
+warn() { tell "$YELLOW!$RESET $*"; }
 log() { if [[ "$LOG" == /dev/stdout ]]; then printf "$@"; else printf "$@" >>"$LOG"; fi; }
 say() { log '==> %s\n' "$*"; }
 note() { log '    %s\n' "$*"; }
@@ -74,65 +87,68 @@ run() {
   else "$@" >>"$LOG" 2>&1
   fi
 }
-die() { trap - EXIT; step_end ✗; printf '%s\n' "$@" >&2; exit 1; }
+die() {
+  trap - EXIT
+  step_end bad
+  printf '\n  %s\n' "$RED$BAD$RESET $1" >&2
+  shift
+  (($#)) && printf '    %s\n' "$@" >&2
+  exit 1
+}
 # A line for each step: while it runs, a spinner and the last thing its command
 # printed, so a slow step can be told from a stuck one.
-STEP=0
-STEPS=4
 STEP_TEXT=""
 step() {
-  step_end ✓
-  STEP=$((STEP + 1))
-  STEP_TEXT="[$STEP/$STEPS] $1"
-  if [[ "$LOG" == /dev/stdout ]]; then
-    say "$STEP_TEXT"
-    STEP_TEXT=""
-    return
-  fi
-  say "$STEP_TEXT"
+  step_end
+  say "$1"
+  [[ "$LOG" == /dev/stdout ]] && return
+  STEP_TEXT=$1
   if [[ -t 1 ]]; then
     tick &
     TICKER=$!
-  else
-    printf '%s\n' "$STEP_TEXT…"
   fi
 }
 tick() {
   trap - EXIT
-  local cols last line spin='|/-\' i=0
+  local cols room last i=0
   while :; do
     cols=$(tput cols 2>/dev/null || echo 80)
-    last=$(tail -c 400 "$LOG" | tr '\r' '\n' | tr -cd '[:print:]\n' | sed '/^ *$/d' | tail -n 1)
+    last=$(tail -c 400 "$LOG" | tr '\r' '\n' | tr -cd '[:print:]\n' | sed 's/^ *//; /^$/d' | tail -n 1)
     [[ "$last" == "==>"* ]] && last=""
-    line="$STEP_TEXT ${spin:i++%4:1}${last:+  ${last#"${last%%[![:space:]]*}"}}"
-    printf '\r\033[K%s' "${line:0:cols-1}"
-    sleep 0.2
+    room=$((cols - ${#STEP_TEXT} - 7))
+    ((room > 0)) && last=${last:0:room} || last=""
+    printf '\r\033[K  %s %s  %s' "$CYAN${SPIN[i++ % ${#SPIN[@]}]}$RESET" "$STEP_TEXT" "$DIM$last$RESET"
+    sleep 0.1
   done
 }
-step_end() { # ✓ or ✗
+step_end() { # bad: it failed
   [[ -n "$STEP_TEXT" ]] || return 0
   if [[ -n "$TICKER" ]]; then
     kill "$TICKER" 2>/dev/null
     wait "$TICKER" 2>/dev/null || true
     TICKER=""
-    printf '\r\033[K%s %s\n' "$STEP_TEXT" "$1"
+    printf '\r\033[K'
   fi
+  if [[ "${1:-}" == bad ]]; then tell "$RED$BAD$RESET $STEP_TEXT"; else tell "$GREEN$OK$RESET $STEP_TEXT"; fi
   STEP_TEXT=""
 }
 failed() {
   local status=$?
-  ((status)) && step_end ✗
   ((status)) || return 0
-  if [[ "$LOG" != /dev/stdout ]]; then
-    echo "Failed. The end of $LOG:" >&2
-    tail -n 15 "$LOG" | sed 's/^/    /' >&2
+  step_end bad
+  if [[ "$LOG" != /dev/stdout && -s "$LOG" ]]; then
+    printf '\n  %s\n' "${BOLD}What went wrong$RESET $DIM(all of it: $LOG)$RESET" >&2
+    grep -v '^==>' "$LOG" | tail -n 12 | sed 's/^/    /' >&2
   fi
 }
 trap failed EXIT
-ask() {
+ASKED=0
+ask() { # the question, then what it is about
   ((YES || DRY)) && return 0
   local reply
-  read -r -p "$1 [Y/n] " reply || return 1
+  ((ASKED++)) || echo
+  tell "$CYAN?$RESET $BOLD$1$RESET"
+  read -r -p "    $DIM$2$RESET ${CYAN}[Y/n]$RESET " reply || { echo; return 1; }
   [[ -z "$reply" || "$reply" =~ ^[Yy] ]]
 }
 have() { command -v "$1" >/dev/null 2>&1; }
@@ -173,6 +189,10 @@ if ((UNINSTALL)); then
   tell "Removed. Kept: your downloads, config.yaml and ~/.local/share/aria-download-manager (history)."
   exit 0
 fi
+
+VERSION=$(sed -n 's/^const Version = "\(.*\)"$/\1/p' internal/app/app.go)
+echo
+tell "${BOLD}Aria Download Manager$RESET $DIM$VERSION$RESET"
 
 # ---------------------------------------------------------------- what is missing
 pm=""
@@ -238,7 +258,7 @@ fi
 # All of them, before anything is done. The optional packages and the default
 # app are asked about on the first install only.
 install=()
-if ((${#needed[@]})) && ask "Install what it needs with $pm (${needed[*]})?"; then
+if ((${#needed[@]})) && ask "Install the packages it needs?" "${needed[*]}"; then
   install+=("${needed[@]}")
 fi
 if ! have aria2c && ((!${#install[@]})); then
@@ -248,19 +268,19 @@ if ((${#optional[@]})); then
   what=()
   for p in "${optional[@]}"; do
     case "$p" in
-      qbittorrent-nox) what+=("qbittorrent-nox: better torrents") ;;
-      ffmpeg) what+=("ffmpeg: streamed video") ;;
-      wireproxy) what+=("wireproxy: VPN for downloads") ;;
+      qbittorrent-nox) what+=("qbittorrent-nox (torrents)") ;;
+      ffmpeg) what+=("ffmpeg (streamed video)") ;;
+      wireproxy) what+=("wireproxy (VPN for downloads)") ;;
     esac
   done
   list=$(printf ', %s' "${what[@]}")
-  ask "Install the optional extras too (${list:2})?" && install+=("${optional[@]}")
+  ask "Install the optional extras?" "${list:2}" && install+=("${optional[@]}")
 fi
 MAKE_DEFAULT=0
 if ((FIRST)) && have xdg-mime; then
   current=$(xdg-mime query default application/x-bittorrent 2>/dev/null || true)
   if [[ "$current" != "$DESKTOP_ID" || "$(xdg-mime query default x-scheme-handler/magnet 2>/dev/null)" != "$DESKTOP_ID" ]]; then
-    ask "Open .torrent files and magnet links with it${current:+ (now: ${current%.desktop})}?" && MAKE_DEFAULT=1
+    ask "Open .torrent files and magnet links with it?" "${current:+now: ${current%.desktop}}" && MAKE_DEFAULT=1
   fi
 fi
 # The password too, so nothing stops halfway.
@@ -268,16 +288,14 @@ if ((${#install[@]} && !DRY)); then
   sudo -v || die "Could not get sudo for the packages; nothing was changed."
 fi
 
-VERSION=$(sed -n 's/^const Version = "\(.*\)"$/\1/p' internal/app/app.go)
-tell "Installing Aria Download Manager $VERSION…"
+echo
 
 # ---------------------------------------------------------------- packages
 if ((${#install[@]})); then
-  STEPS=5
-  step "Installing packages"
+  step "Packages"
   # One that the distribution lacks must not keep the others out.
   install_pkgs "${install[@]}" || for p in "${install[@]}"; do
-    install_pkgs "$p" || tell "Could not install $p."
+    install_pkgs "$p" || warn "Could not install $p"
   done
   ((DRY)) || have aria2c || die "aria2 is required and could not be installed; see $LOG"
 fi
@@ -287,7 +305,7 @@ fi
 # toolchain go.mod asks for if the installed one is older); otherwise the
 # release build of this checkout's version.
 BIN="$ROOT/bin/aria-download-manager"
-if have go; then step "Building the manager"; else step "Downloading the manager"; fi
+if have go; then step "Manager"; else step "Manager (release build)"; fi
 build() {
   run mkdir -p "$ROOT/bin"
   run env CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o "$BIN" ./cmd/aria-download-manager
@@ -327,7 +345,7 @@ fi
 HAS_SYSTEMD=0
 have systemctl && systemctl --user show-environment >/dev/null 2>&1 && HAS_SYSTEMD=1
 if ((HAS_SYSTEMD)); then
-  step "Starting the manager"
+  step "Background service"
   unit_text=$(sed -e "s|^Documentation=.*|Documentation=file:$ROOT/README.md|" \
                   -e "s|^WorkingDirectory=.*|WorkingDirectory=$ROOT|" \
                   -e "s|^ExecStart=.*|ExecStart=$BIN|" \
@@ -347,7 +365,7 @@ if ((HAS_SYSTEMD)); then
 else
   # No systemd user session (OpenRC, runit, s6…): the desktop's autostart
   # starts the manager at login instead, and the app's launcher starts it now.
-  step "Starting the manager"
+  step "Background service"
   if ((DRY)); then
     note "[dry-run] write $SERVICE_AUTOSTART"
   else
@@ -366,7 +384,7 @@ ENTRY
 fi
 
 # ---------------------------------------------------------------- browser bridge
-step "Connecting the browser and file links"
+step "Browser and file links"
 run "$BIN" --install-native-host
 
 # ---------------------------------------------------------------- open handler
@@ -393,7 +411,7 @@ if ((HAS_DMS)); then
 fi
 
 # ---------------------------------------------------------------- the app
-step "Adding the window to the app menu"
+step "App window"
 if [[ -s "$FONT_DIR/MaterialSymbolsRounded.ttf" ]] || fc-list 2>/dev/null | grep -q "Material Symbols Rounded"; then
   note "icon font      found"
 elif ((DRY)); then
@@ -406,7 +424,7 @@ else
     have fc-cache && fc-cache -f "$FONT_DIR" >/dev/null 2>&1 || true
     note "icon font      installed to $FONT_DIR"
   else
-    tell "Could not download the icon font; run this again when online, or the window has no icons."
+    warn "Could not download the icon font; run this again when online, or the window has no icons."
   fi
 fi
 app_args=(--install-app)
@@ -419,18 +437,23 @@ run "$BIN" "${app_args[@]}"
 
 # ---------------------------------------------------------------- done
 ((DRY)) && exit 0
-step_end ✓
+step_end
+tray_ok || warn "No tray icon without an AppIndicator library; closing the window quits the app."
 if window_ok; then
-  tell "Done. Open \"Aria Download Manager\" from the app menu."
+  printf '\n  %s\n' "$GREEN${BOLD}Ready.$RESET Open ${BOLD}Aria Download Manager$RESET from the app menu."
 else
-  tell "Done, but without a window: it needs WebKitGTK with Python's GObject bindings, or Quickshell."
+  printf '\n  %s\n' "$YELLOW${BOLD}Ready, but without a window.$RESET It needs WebKitGTK with Python's GObject bindings, or Quickshell."
 fi
-tray_ok || tell "No tray icon: it needs an AppIndicator library. Closing the window quits the app."
 if ((FIRST)); then
-  ((HAS_DMS)) && tell "Bar widget: add it in DMS Settings → DankBar."
-  tell "Browser extension, then restart the browser:"
-  tell "  Firefox   the .xpi from $RELEASES"
-  tell "  Chromium  chrome://extensions → Developer mode → Load unpacked → $ROOT/extension,"
-  tell "            then run ./install.sh again"
+  ((HAS_DMS)) && tell "Add its bar widget in DMS Settings → DankBar."
+  echo
+  tell "${BOLD}Next: the browser extension$RESET"
+  tell "${CYAN}Firefox$RESET   open the .xpi from"
+  tell "          $RELEASES"
+  tell "${CYAN}Chromium$RESET  chrome://extensions → Developer mode → Load unpacked →"
+  tell "          $ROOT/extension"
+  tell "          then run ./install.sh again"
+  tell "${DIM}Restart the browser afterwards.$RESET"
 fi
+echo
 exit 0
